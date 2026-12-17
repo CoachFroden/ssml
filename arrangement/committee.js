@@ -28,7 +28,7 @@ function updateUnreadCount(){const count=latestMessages.filter(m=>m.id&&!seenIds
 
 let evaluationLoaded=false;
 async function loadEvaluation(){try{const result=await call("arrangementEvaluation",{slot,action:"read"});for(const [key,id] of Object.entries({good:"evaluation-good",improve:"evaluation-improve",tips:"evaluation-tips"})){const el=document.getElementById(id);if(document.activeElement!==el)el.value=result.fields?.[key]||"";el.disabled=!result.open;}$("#evaluation-save").disabled=!result.open;$("#committee-evaluation-form").hidden=!!result.notStarted;$("#evaluation-status").textContent=result.open?"Evalueringa er open. Hugs å lagre endringane.":result.notStarted?"Evalueringa opnar dagen etter at arrangementet er avslutta. Då kan komiteen dele erfaringar og tips til neste arrangement.":"Evalueringsperioden er avslutta. Kontakt styret om de treng meir tid.";evaluationLoaded=true;}catch(err){$("#evaluation-status").textContent="Kunne ikkje hente evaluering: "+(err.message||err);}}
-$("#committee-evaluation-form").addEventListener("submit",async e=>{e.preventDefault();const button=$("#evaluation-save");button.disabled=true;try{await call("arrangementEvaluation",{slot,action:"save",fields:{good:$("#evaluation-good").value,improve:$("#evaluation-improve").value,tips:$("#evaluation-tips").value}});$("#evaluation-status").textContent="Evalueringa er lagra."; }catch(err){error(err);$("#evaluation-status").textContent="Lagring feila: "+err.message;}finally{button.disabled=false;}});
+$("#committee-evaluation-form").addEventListener("submit",async e=>{e.preventDefault();const button=$("#evaluation-save");button.disabled=true;try{await call("arrangementEvaluation",{slot,action:"save",fields:{good:$("#evaluation-good").value,improve:$("#evaluation-improve").value,tips:$("#evaluation-tips").value}});$("#evaluation-status").textContent="Evalueringa er lagra."; }catch(err){error(err);$("#evaluation-status").textContent="Lagring feila: "+err.message;}finally{await loadEvaluation();}});
 function showView(next){view=next;if(next==="evaluation")loadEvaluation();if(next==="messages")markMessagesSeen();document.querySelectorAll("[data-view]").forEach(b=>{const selected=b.dataset.view===next;b.classList.toggle("current",selected);if(selected)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});document.querySelectorAll("[data-panel]").forEach(p=>p.hidden=p.dataset.panel!==next);}
 document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>showView(b.dataset.view)));
 function error(e){$("#status").textContent=e?.message||"Noko gjekk gale.";}
@@ -46,17 +46,30 @@ function draw(e,boardMembers=[]){
  $("#messages").innerHTML=e.messages.filter(m=>channel==="committee"?m.recipient==="committee":m.recipient!=="committee").map(m=>'<article class="'+(m.role==='committee'?'from-committee':'from-board')+'"><strong>'+esc(m.sender)+'</strong><span class="source">'+(m.role==='committee'?'Komité':'Styret')+'</span> <small>'+esc(m.date)+'</small><p>'+esc(m.text)+'</p></article>').join("")||"Ingen meldingar enno.";
 }
 function setEvaluationOnly(active){
+ const changed=evaluationOnly!==active;
  evaluationOnly=active;
  document.getElementById("portal").classList.toggle("evaluation-only",active);
- if(active){showView("evaluation");clearInterval(poll);poll=null;}
+ if(active&&(changed||view!=="evaluation"))showView("evaluation");
 }
+function renderAccess(data){
+ const box=$("#committee-access-info"),request=$("#request-access");
+ if(!box||!request)return;
+ const full=!data.evaluationOnly;
+ box.textContent=full?(data.accessUntil?"Komitétilgang til og med "+data.accessUntil:"Komitétilgangen er open."):data.requestPending?"Førespurnad om ny tilgang er sendt til styret.":"Komitétilgangen er avslutta.";
+ request.hidden=full||!!data.requestPending;
+}
+$("#request-access")?.addEventListener("click",async()=>{
+ const button=$("#request-access");button.disabled=true;
+ try{await call("arrangementRequestAccess",{slot});await refresh();}catch(err){error(err);$("#committee-access-info").textContent="Kunne ikkje sende førespurnaden: "+err.message;}
+ finally{button.disabled=false;}
+});
 async function refresh(){
- try{const data=await call("arrangementCommitteeRead",{slot});if(data.evaluationOnly){$("#title").textContent=data.event.name||"Arrangement";$("#date").textContent=[data.event.date,data.event.year].filter(Boolean).join(" · ");setEvaluationOnly(true);$("#status").textContent="";return;}setEvaluationOnly(false);draw(data.event,data.boardMembers||[]);$("#status").textContent="";}
+ try{const data=await call("arrangementCommitteeRead",{slot});renderAccess(data);if(data.evaluationOnly){$("#title").textContent=data.event.name||"Arrangement";$("#date").textContent=[data.event.date,data.event.year].filter(Boolean).join(" · ");setEvaluationOnly(true);$("#status").textContent="";return;}const wasRestricted=evaluationOnly;setEvaluationOnly(false);if(wasRestricted)showView("tasks");draw(data.event,data.boardMembers||[]);$("#status").textContent="";}
  catch(err){error(err);if(err.code==="functions/permission-denied"){clearInterval(poll);poll=null;$("#portal").hidden=true;$("#gate").hidden=false;}}
 }
 $("#login").addEventListener("submit",async e=>{
  e.preventDefault();$("#status").textContent="Kontrollerer passord …";$("#enter").disabled=true;
- try{await loginCommittee(slot,$("#password").value);currentUid=auth.currentUser?.uid||"";$("#password").value="";$("#gate").hidden=true;$("#portal").hidden=false;showView("tasks");await refresh();clearInterval(poll);if(!evaluationOnly)poll=setInterval(refresh,15000);}
+ try{await loginCommittee(slot,$("#password").value);currentUid=auth.currentUser?.uid||"";$("#password").value="";$("#gate").hidden=true;$("#portal").hidden=false;showView("tasks");await refresh();clearInterval(poll);poll=setInterval(refresh,15000);}
  catch(err){error(err);}finally{$("#enter").disabled=false;}
 });
 document.querySelectorAll("[data-channel]").forEach(button=>button.addEventListener("click",()=>{channel=button.dataset.channel;document.querySelectorAll("[data-channel]").forEach(b=>b.classList.toggle("selected",b===button));refresh();}));

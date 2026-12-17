@@ -17,7 +17,7 @@ function validPassword(value){return typeof value==="string" && value.length>=10
 function check(value,record){if(!record?.salt||!record?.hash)return false;const candidate=Buffer.from(hash(value,record.salt),"hex"),expected=Buffer.from(record.hash,"hex");return candidate.length===expected.length&&crypto.timingSafeEqual(candidate,expected);}
 function sealed(password){const salt=crypto.randomBytes(24).toString("hex");return {salt,hash:hash(password,salt)};}
 async function throttle(key){const ref=limit(crypto.createHash("sha256").update(key).digest("hex"));await db.runTransaction(async tx=>{const doc=await tx.get(ref),now=Date.now(),data=doc.data()||{};const fresh=now-(data.start||0)>15*60*1000;const count=fresh?1:(data.count||0)+1;if(count>12)throw new HttpsError("resource-exhausted","For mange forsÃ¸k. Vent 15 minutt.");tx.set(ref,{start:fresh?now:data.start,count,updatedAt:admin.firestore.FieldValue.serverTimestamp()});});}
-async function login(slot,password){if(typeof password!=="string"||password.length>128)throw new HttpsError("invalid-argument","Ugyldig passord");const id=slot||"board";if(id!=="board"&&!validEventId(id))throw new HttpsError("invalid-argument","Ukjend komitÃ©");const ownerRecord=id==="board"?(await credential("admin").get()).data():null;const owner=id==="board"&&check(password,ownerRecord);const snap=await credential(id).get();const record=snap.data();if(!owner&&!check(password,record))throw new HttpsError("permission-denied","Feil kode");if(id!=="board"){const store=await db.doc("arrangementData/main").get();const match=(store.data()?.events||[]).find(e=>e.id===id);if(!match||(match.open!==true&&!evaluationHasEnded(match)))throw new HttpsError("permission-denied","Komiteen er stengd");}const uid="arr_"+crypto.randomUUID();if(id!=="board"){await db.runTransaction(async tx=>{const current=await tx.get(credential(id));if(!check(password,current.data()))throw new HttpsError("permission-denied","Feil kode");const version=current.data()?.version||1;tx.set(db.doc("arrangementFileAccess/"+id),{version},{merge:true});tx.set(session(uid),{role:"committee",slot:id,version,createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAt:admin.firestore.Timestamp.fromMillis(Date.now()+8*60*60*1000)});});}else{await session(uid).set({role:owner?"admin":"board",slot:id,version:owner?(ownerRecord.version||1):(record.version||1),createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAt:admin.firestore.Timestamp.fromMillis(Date.now()+8*60*60*1000)});}const token=await admin.auth().createCustomToken(uid,{ssmlArrangement:true,role:owner?"admin":id==="board"?"board":"committee",slot:id,sessionExpiresAt:Date.now()+8*60*60*1000});return {token};}
+async function login(slot,password){if(typeof password!=="string"||password.length>128)throw new HttpsError("invalid-argument","Ugyldig passord");const id=slot||"board";if(id!=="board"&&!validEventId(id))throw new HttpsError("invalid-argument","Ukjend komitÃ©");const ownerRecord=id==="board"?(await credential("admin").get()).data():null;const owner=id==="board"&&check(password,ownerRecord);const snap=await credential(id).get();const record=snap.data();if(!owner&&!check(password,record))throw new HttpsError("permission-denied","Feil kode");if(id!=="board"){const store=await db.doc("arrangementData/main").get();const match=(store.data()?.events||[]).find(e=>e.id===id);if(!match||(!match.open&&!evaluationHasEnded(match)&&!deadlinePassed(match)))throw new HttpsError("permission-denied","Komiteen er stengd");}const uid="arr_"+crypto.randomUUID();if(id!=="board"){await db.runTransaction(async tx=>{const current=await tx.get(credential(id));const eventSnap=await tx.get(arrangementStore);const event=(eventSnap.data()?.events||[]).find(e=>e.id===id);if(!event||(!event.open&&!evaluationHasEnded(event)&&!deadlinePassed(event)))throw new HttpsError("permission-denied","Komiteen er stengd");if(!check(password,current.data()))throw new HttpsError("permission-denied","Feil kode");const version=current.data()?.version||1;tx.set(db.doc("arrangementFileAccess/"+id),{version,...fileAccessFields(event)},{merge:true});tx.set(session(uid),{role:"committee",slot:id,version,createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAt:admin.firestore.Timestamp.fromMillis(Date.now()+8*60*60*1000)});});}else{await session(uid).set({role:owner?"admin":"board",slot:id,version:owner?(ownerRecord.version||1):(record.version||1),createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAt:admin.firestore.Timestamp.fromMillis(Date.now()+8*60*60*1000)});}const token=await admin.auth().createCustomToken(uid,{ssmlArrangement:true,role:owner?"admin":id==="board"?"board":"committee",slot:id,sessionExpiresAt:Date.now()+8*60*60*1000});return {token};}
 exports.arrangementLogin=onCall({region:"europe-west1",enforceAppCheck:false},async request=>{const slot=request.data?.slot||"board";await throttle("login:"+slot+":"+(request.rawRequest.ip||"unknown"));return login(slot,request.data?.password);});
 async function requireBoard(request){if(!request.auth?.uid)throw new HttpsError("unauthenticated","Logg inn");const snap=await session(request.auth.uid).get();const s=snap.data();const cred=await credential(s?.role==="admin"?"admin":"board").get();if(!["board","admin"].includes(s?.role)||!s.expiresAt||s.expiresAt.toMillis()<=Date.now()||s.version!==cred.data()?.version)throw new HttpsError("permission-denied","Ingen styretilgang");}
 exports.arrangementInitialize=onCall({region:"europe-west1",secrets:[bootstrap]},async request=>{const initial=request.data?.password;if(!validPassword(initial))throw new HttpsError("invalid-argument","Bruk minst 10 teikn");if(request.data?.bootstrapSecret!==bootstrap.value())throw new HttpsError("permission-denied","Feil oppsettnÃ¸kkel");const ref=credential("board");await db.runTransaction(async tx=>{if((await tx.get(ref)).exists)throw new HttpsError("already-exists","Styrekoden er allereie sett");tx.create(ref,{...sealed(initial),version:1});});return {ok:true};});
@@ -28,7 +28,13 @@ exports.arrangementSetOpen=onCall({region:"europe-west1"},async request=>{
   const slot=request.data?.slot;
   if(!slots.has(slot)||typeof request.data?.open!=="boolean")throw new HttpsError("invalid-argument","Ugyldig komitÃ©");
   const ref=db.doc("arrangementEvents/"+slot);
-  await db.runTransaction(async tx=>{tx.set(ref,{open:request.data.open},{merge:true});tx.set(db.doc("arrangementFileAccess/"+slot),{open:request.data.open},{merge:true});});
+  await db.runTransaction(async tx=>{
+   const snap=await tx.get(arrangementStore),events=snap.data()?.events||[];
+   const event=events.find(e=>e.id===slot);
+   if(event){event.open=request.data.open;tx.update(arrangementStore,{events,revision:snap.data().revision+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});}
+   tx.set(ref,{open:request.data.open},{merge:true});
+   tx.set(db.doc("arrangementFileAccess/"+slot),event?fileAccessFields(event):{open:false},{merge:true});
+  });
   return {ok:true};
 });
 exports.arrangementImport=onCall({region:"europe-west1"},async request=>{
@@ -219,11 +225,32 @@ const evaluationCollection=db.collection("arrangementEvaluations");
 function evaluationTodayOslo(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Oslo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 function evaluationDate(event){const date=String(event.date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return null;const d=new Date(date+"T12:00:00Z");return Number.isNaN(d.getTime())||d.toISOString().slice(0,10)!==date?null:date;}
 function evaluationHasEnded(event){const date=evaluationDate(event);return date!==null&&date<evaluationTodayOslo();}
+function validDate(value){return typeof value==="string"&&evaluationDate({date:value})===value;}
+function accessDeadline(event){
+ if(validDate(event.accessUntil))return event.accessUntil;
+ const date=evaluationDate(event);if(!date)return null;
+ const end=new Date(date+"T12:00:00Z");end.setUTCDate(end.getUTCDate()+14);return end.toISOString().slice(0,10);
+}
+function deadlinePassed(event){const end=accessDeadline(event);return !!end&&evaluationTodayOslo()>end;}
+function fullCommitteeAccess(event){return event?.open===true&&!deadlinePassed(event);}
+function osloEndExclusive(date){
+ const next=new Date(date+"T00:00:00Z");next.setUTCDate(next.getUTCDate()+1);
+ const offset=new Intl.DateTimeFormat("en-US",{timeZone:"Europe/Oslo",timeZoneName:"shortOffset"}).formatToParts(next).find(p=>p.type==="timeZoneName").value;
+ const match=/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offset);
+ if(!match)throw new Error("Kunne ikkje rekne ut norsk tidssone");
+ const minutes=(Number(match[2])*60+Number(match[3]||0))*(match[1]==="+"?1:-1);
+ return admin.firestore.Timestamp.fromMillis(next.getTime()-minutes*60000);
+}
+function fileAccessFields(event){
+ const end=accessDeadline(event);
+ return {open:event.open===true,accessUntil:end?osloEndExclusive(end):null};
+}
+function accessInfo(event){
+ return {fullAccess:fullCommitteeAccess(event),accessUntil:accessDeadline(event),requestPending:!!event.accessRequest};
+}
 function evaluationIsOpen(event,settings){
  const date=evaluationDate(event);if(!date||!evaluationHasEnded(event))return false;
- const end=new Date(date+"T12:00:00Z");end.setUTCDate(end.getUTCDate()+14);
- const automaticEnd=end.toISOString().slice(0,10);
- return evaluationTodayOslo()<=automaticEnd||(settings?.reopenUntil?.toMillis?.()||0)>Date.now();
+ return fullCommitteeAccess(event)||(!event.accessUntil&&(settings?.reopenUntil?.toMillis?.()||0)>Date.now());
 }
 exports.arrangementEvaluation=onCall({region:"europe-west1"},async request=>{
  const slot=request.data?.slot,action=request.data?.action;
@@ -241,7 +268,7 @@ exports.arrangementEvaluation=onCall({region:"europe-west1"},async request=>{
  }else if(action==="save"){
   const fields=request.data?.fields;
   if(!fields||typeof fields!=="object"||Array.isArray(fields)||!["good","improve","tips"].every(k=>typeof fields[k]==="string"&&fields[k].length<=4000))throw new HttpsError("invalid-argument","Ugyldig evaluering");
-  await db.runTransaction(async tx=>{const existing=await tx.get(ref);if(!evaluationIsOpen(event,existing.data()))throw new HttpsError("permission-denied","Evalueringsperioden er avslutta");tx.set(ref,{fields:{good:fields.good.trim(),improve:fields.improve.trim(),tips:fields.tips.trim()},updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});});
+  await db.runTransaction(async tx=>{const existing=await tx.get(ref);const fresh=await tx.get(arrangementStore);const current=(fresh.data()?.events||[]).find(e=>e.id===slot);if(!current||!evaluationIsOpen(current,existing.data()))throw new HttpsError("permission-denied","Evalueringsperioden er avslutta");tx.set(ref,{fields:{good:fields.good.trim(),improve:fields.improve.trim(),tips:fields.tips.trim()},updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});});
  }else if(!["read","board-read"].includes(action))throw new HttpsError("invalid-argument","Ukjend handling");
  const record=(await ref.get()).data()||{};
  return {fields:record.fields||{good:"",improve:"",tips:""},open:evaluationIsOpen(event,record),notStarted:!evaluationHasEnded(event),reopenUntil:record.reopenUntil?.toDate().toISOString()||null,deadline:event.date};
@@ -256,14 +283,14 @@ exports.arrangementWriteAll=onCall({region:"europe-west1"},async request=>{
  await requireBoard(request);
  const events=request.data?.events,revision=request.data?.revision;
  if(!Array.isArray(events)||events.length>100||!Number.isInteger(revision)||JSON.stringify(events).length>800000)throw new HttpsError("invalid-argument","Ugyldige arrangementsdata");
- for(const e of events){if(!e||typeof e.id!=="string"||typeof e.name!=="string"||!Array.isArray(e.tasks)||!Array.isArray(e.people)||!Array.isArray(e.messages))throw new HttpsError("invalid-argument","Ugyldig arrangement");}
+ for(const e of events){if(!e||typeof e.id!=="string"||typeof e.name!=="string"||(e.accessUntil!=null&&e.accessUntil!==""&&!validDate(e.accessUntil))||!Array.isArray(e.tasks)||!Array.isArray(e.people)||!Array.isArray(e.messages))throw new HttpsError("invalid-argument","Ugyldig arrangement");}
  const previous=await arrangementStore.get();
  await archivePastEvents(previous.data()?.events||[]);
  return db.runTransaction(async tx=>{
   const old=await tx.get(arrangementStore);
   const current=old.exists?old.data().revision:0;
   if(current!==revision)throw new HttpsError("aborted","Data er endra frå ei anna eining. Last inn på nytt.");
-  tx.set(arrangementStore,{events,revision:current+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});for(const event of events){if(validEventId(event.id)){tx.set(db.doc("arrangementFileAccess/"+event.id),{open:event.open===true,updatedAt:admin.firestore.FieldValue.serverTimestamp()});}}
+  tx.set(arrangementStore,{events,revision:current+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});for(const event of events){if(validEventId(event.id)){tx.set(db.doc("arrangementFileAccess/"+event.id),{...fileAccessFields(event),updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}}for(const removed of old.data()?.events||[])if(validEventId(removed.id)&&!events.some(e=>e.id===removed.id))tx.set(db.doc("arrangementFileAccess/"+removed.id),{open:false},{merge:true});
 
   return {revision:current+1};
  });
@@ -282,12 +309,25 @@ exports.arrangementCommitteeRead=onCall({region:"europe-west1"},async request=>{
  const index=findCommitteeEvent(events,slot);
  if(index<0)throw new HttpsError("not-found","Arrangementet finst ikkje");
  const event=events[index];
- if(event.open!==true||evaluationHasEnded(event)){
-  if(!evaluationHasEnded(event))throw new HttpsError("permission-denied","Komiteen er stengd");
-  return {event:{id:event.id,name:event.name,date:event.date,year:event.year},evaluationOnly:true};
+ if(!fullCommitteeAccess(event)){
+  if(!evaluationHasEnded(event)&&!deadlinePassed(event))throw new HttpsError("permission-denied","Komiteen er stengd");
+  return {event:{id:event.id,name:event.name,date:event.date,year:event.year},evaluationOnly:true,...accessInfo(event)};
  }
  const boardSnap=await boardContactsRef.get();
- return {event,revision:snap.data().revision,boardMembers:boardSnap.data()?.members||[]};
+ return {event,...accessInfo(event),revision:snap.data().revision,boardMembers:boardSnap.data()?.members||[]};
+});
+exports.arrangementRequestAccess=onCall({region:"europe-west1"},async request=>{
+ const slot=request.data?.slot;await requireCommittee(request,slot);
+ return db.runTransaction(async tx=>{
+  const snap=await tx.get(arrangementStore),events=snap.data()?.events||[];
+  const event=events.find(e=>e.id===slot);
+  if(!event)throw new HttpsError("not-found","Arrangementet finst ikkje");
+  if(fullCommitteeAccess(event))return {pending:false,open:true};
+  if(event.accessRequest)return {pending:true};
+  event.accessRequest={requestedAt:new Date().toISOString()};
+  tx.update(arrangementStore,{events,revision:snap.data().revision+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  return {pending:true};
+ });
 });
 exports.arrangementCommitteeUpdate=onCall({region:"europe-west1"},async request=>{
  const slot=request.data?.slot;await requireCommittee(request,slot);
@@ -303,7 +343,7 @@ exports.arrangementCommitteeUpdate=onCall({region:"europe-west1"},async request=
   const snap=await tx.get(arrangementStore);
   if(!snap.exists)throw new HttpsError("not-found","Ingen arrangement");
   const events=snap.data().events,index=findCommitteeEvent(events,slot);
-  if(index<0||events[index].open!==true||evaluationHasEnded(events[index]))throw new HttpsError("permission-denied","Komiteen er stengd");
+  if(index<0||!fullCommitteeAccess(events[index]))throw new HttpsError("permission-denied","Komiteen er stengd");
   const event=events[index];
   if(action==="task"){
    const task=event.tasks.find(t=>t.id===taskId);
@@ -345,6 +385,7 @@ exports.arrangementCommitteeUpdate=onCall({region:"europe-west1"},async request=
 }else if(action==="note-add"){if(typeof request.data?.title!=="string"||!request.data.title.trim()||request.data.title.length>120)throw new HttpsError("invalid-argument","Ugyldig overskrift");if(typeof sender!=="string"||!sender.trim()||sender.length>100||typeof text!=="string"||!text.trim()||text.length>2000)throw new HttpsError("invalid-argument","Ugyldig notat");event.notes=Array.isArray(event.notes)?event.notes:[];if(event.notes.length>=500)throw new HttpsError("resource-exhausted","For mange notat");event.notes.push({id:crypto.randomUUID(),title:request.data.title.trim(),author:sender.trim(),text:text.trim(),date:new Date().toLocaleString("nn-NO",{timeZone:"Europe/Oslo"})});}else{event.messages.push({id:crypto.randomUUID(),sender:sender.trim(),text:text.trim(),recipient,role:"committee",date:new Date().toLocaleString("nn-NO",{timeZone:"Europe/Oslo"})});
   }
   tx.update(arrangementStore,{events,revision:snap.data().revision+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  if(evaluationHasEnded(event))tx.set(archiveCollection.doc(slot),{event,archivedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return {ok:true};
  });
 });
