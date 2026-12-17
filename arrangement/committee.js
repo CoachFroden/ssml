@@ -19,7 +19,7 @@ async function loadPublicEventName(){
 }
 loadPublicEventName();
 let poll=null,channel="board",view="tasks",latestMessages=[],evaluationOnly=false;
-let currentUid="";let notebookEntries=[];
+let currentUid="";let notebookEntries=[],latestTasks=[],editingTaskId="";
 const seenKey="ssml-committee-seen-v1:"+slot;
 let seenIds=new Set();
 try{const saved=JSON.parse(localStorage.getItem(seenKey)||"[]");if(Array.isArray(saved))seenIds=new Set(saved.filter(x=>typeof x==="string"));}catch{}
@@ -39,7 +39,8 @@ function draw(e,boardMembers=[]){
  $("#title").textContent=e.name;$("#date").textContent=[e.date,e.year].filter(Boolean).join(" · ");
  latestMessages=e.messages;if(view==="messages")markMessagesSeen();else updateUnreadCount();
  $("#task-summary").textContent=e.tasks.filter(t=>t.done).length+" av "+e.tasks.length+" oppgåver fullførte";
- $("#tasks").innerHTML=e.tasks.slice().sort((a,b)=>Number(a.done)-Number(b.done)).map(t=>'<div class="task"><label><input type="checkbox" data-id="'+esc(t.id)+'" '+(t.done?"checked":"")+'><span>'+esc(t.text)+'</span></label>'+(t.createdBy==="committee"&&t.createdByUid===currentUid?'<button type="button" class="delete-own-task" data-delete="'+esc(t.id)+'" title="Slett di eiga oppgåve" aria-label="Slett di eiga oppgåve">×</button>':"")+'</div>').join("")||"Ingen oppgåver enno.";
+ latestTasks=e.tasks;const openedTasks=new Set([...document.querySelectorAll("#tasks details[open]")].map(el=>el.dataset.taskDetail));
+ $("#tasks").innerHTML=e.tasks.slice().sort((a,b)=>Number(a.done)-Number(b.done)).map(t=>'<div class="task"><input type="checkbox" data-id="'+esc(t.id)+'" '+(t.done?"checked":"")+' aria-label="Fullfør oppgåve"><details class="task-details" data-task-detail="'+esc(t.id)+'" '+(openedTasks.has(String(t.id))?'open':'')+'><summary>'+esc(t.text)+'</summary><p class="task-description">'+esc(t.description||'Ingen utfyllande beskriving.')+'</p>'+($("#task-description-dialog")?'<button class="edit-task-description" type="button" data-description="'+esc(t.id)+'">Endre beskriving</button>':'')+'</details>'+(t.createdBy==="committee"&&t.createdByUid===currentUid?'<button type="button" class="delete-own-task" data-delete="'+esc(t.id)+'" title="Slett di eiga oppgåve" aria-label="Slett di eiga oppgåve">×</button>':"")+'</div>').join("")||"Ingen oppgåver enno.";
  const openedFamilies=new Set([...document.querySelectorAll("#members details[open]")].map(el=>el.dataset.familyId));
  $("#members").innerHTML=e.people.map(p=>'<details class="contact-card family-contact" data-family-id="'+esc(p.id)+'" '+(openedFamilies.has(String(p.id))?'open':'')+'><summary><strong>'+esc(p.childName||p.name)+'</strong><span class="family-hint">Vis føresette</span></summary><div class="family-guardian"><strong>'+esc(p.name)+'</strong>'+contactLinks(p)+'</div>'+(p.parent2Name?'<div class="family-guardian"><strong>'+esc(p.parent2Name)+'</strong>'+contactLinks({phone:p.parent2Phone,email:p.parent2Email})+'</div>':"")+'</details>').join("")||"Ingen medlemer enno.";
  $("#board-members").innerHTML=boardMembers.map(p=>'<div class="contact-card"><strong>'+esc(p.name)+'</strong><span class="contact-role">'+esc(p.role||"Styremedlem")+'</span>'+contactLinks(p)+'</div>').join("")||"Ingen styremedlemmer registrerte enno.";
@@ -49,7 +50,7 @@ function setEvaluationOnly(active){
  const changed=evaluationOnly!==active;
  evaluationOnly=active;
  document.getElementById("portal").classList.toggle("evaluation-only",active);
- if(active&&(changed||view!=="evaluation"))showView("evaluation");
+ if(active){if($("#task-description-dialog")?.open)$("#task-description-dialog").close();if(changed||view!=="evaluation")showView("evaluation");}
 }
 function renderAccess(data){
  const box=$("#committee-access-info"),request=$("#request-access");
@@ -65,7 +66,7 @@ $("#request-access")?.addEventListener("click",async()=>{
 });
 async function refresh(){
  try{const data=await call("arrangementCommitteeRead",{slot});renderAccess(data);if(data.evaluationOnly){$("#title").textContent=data.event.name||"Arrangement";$("#date").textContent=[data.event.date,data.event.year].filter(Boolean).join(" · ");setEvaluationOnly(true);$("#status").textContent="";return;}const wasRestricted=evaluationOnly;setEvaluationOnly(false);if(wasRestricted)showView("tasks");draw(data.event,data.boardMembers||[]);$("#status").textContent="";}
- catch(err){error(err);if(err.code==="functions/permission-denied"){clearInterval(poll);poll=null;$("#portal").hidden=true;$("#gate").hidden=false;}}
+ catch(err){error(err);if(err.code==="functions/permission-denied"){if($("#task-description-dialog")?.open)$("#task-description-dialog").close();clearInterval(poll);poll=null;$("#portal").hidden=true;$("#gate").hidden=false;}}
 }
 $("#login").addEventListener("submit",async e=>{
  e.preventDefault();$("#status").textContent="Kontrollerer passord …";$("#enter").disabled=true;
@@ -74,8 +75,15 @@ $("#login").addEventListener("submit",async e=>{
 });
 document.querySelectorAll("[data-channel]").forEach(button=>button.addEventListener("click",()=>{channel=button.dataset.channel;document.querySelectorAll("[data-channel]").forEach(b=>b.classList.toggle("selected",b===button));refresh();}));
 
-$("#add-task").addEventListener("submit",async e=>{e.preventDefault();const button=e.currentTarget.querySelector("button");button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-add",sender:$("#task-author").value.trim(),text:$("#task-text").value.trim()});$("#task-text").value="";await refresh();}catch(err){error(err);}finally{button.disabled=false;}});
-$("#tasks").addEventListener("click",async e=>{const button=e.target.closest("[data-delete]");if(!button||!confirm("Slette di eiga oppgåve?"))return;button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-delete",taskId:button.dataset.delete});await refresh();}catch(err){error(err);await refresh();}});
+$("#add-task").addEventListener("submit",async e=>{e.preventDefault();const button=e.currentTarget.querySelector("button");button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-add",sender:$("#task-author").value.trim(),text:$("#task-text").value.trim(),description:$("#task-description")?.value.trim()||""});$("#task-text").value="";if($("#task-description"))$("#task-description").value="";await refresh();}catch(err){error(err);}finally{button.disabled=false;}});
+$("#tasks").addEventListener("click",async e=>{const edit=e.target.closest("[data-description]");if(edit){const task=latestTasks.find(t=>t.id===edit.dataset.description);if(!task||evaluationOnly)return;editingTaskId=task.id;$("#description-task-title").textContent=task.text;$("#edit-task-description").value=task.description||"";$("#task-description-status").textContent="";$("#task-description-dialog").showModal();return;}const button=e.target.closest("[data-delete]");if(!button||!confirm("Slette di eiga oppgåve?"))return;button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-delete",taskId:button.dataset.delete});await refresh();}catch(err){error(err);await refresh();}});
+$("#cancel-task-description")?.addEventListener("click",()=>$("#task-description-dialog").close());
+$("#task-description-form")?.addEventListener("submit",async e=>{
+ e.preventDefault();const btn=e.currentTarget.querySelector('button[type="submit"]');btn.disabled=true;
+ try{await call("arrangementCommitteeUpdate",{slot,action:"task-description",taskId:editingTaskId,description:$("#edit-task-description").value.trim()});$("#task-description-dialog").close();await refresh();}
+ catch(err){$("#task-description-status").textContent="Kunne ikkje lagre: "+(err.message||err);}
+ finally{btn.disabled=false;}
+});
 $("#tasks").addEventListener("change",async e=>{
  if(!e.target.matches("[data-id]"))return;
  try{await call("arrangementCommitteeUpdate",{slot,action:"task",taskId:e.target.dataset.id,done:e.target.checked});await refresh();}
