@@ -50,7 +50,7 @@ function setEvaluationOnly(active){
  const changed=evaluationOnly!==active;
  evaluationOnly=active;
  document.getElementById("portal").classList.toggle("evaluation-only",active);
- if(active){if($("#task-description-dialog")?.open)$("#task-description-dialog").close();if(changed||view!=="evaluation")showView("evaluation");}
+ if(active){if($("#task-description-dialog")?.open)$("#task-description-dialog").close();if($("#add-task-dialog")?.open)$("#add-task-dialog").close();if(changed||view!=="evaluation")showView("evaluation");}
 }
 function renderAccess(data){
  const box=$("#committee-access-info"),request=$("#request-access");
@@ -66,7 +66,7 @@ $("#request-access")?.addEventListener("click",async()=>{
 });
 async function refresh(){
  try{const data=await call("arrangementCommitteeRead",{slot});renderAccess(data);if(data.evaluationOnly){$("#title").textContent=data.event.name||"Arrangement";$("#date").textContent=[data.event.date,data.event.year].filter(Boolean).join(" · ");setEvaluationOnly(true);$("#status").textContent="";return;}const wasRestricted=evaluationOnly;setEvaluationOnly(false);if(wasRestricted)showView("tasks");draw(data.event,data.boardMembers||[]);$("#status").textContent="";}
- catch(err){error(err);if(err.code==="functions/permission-denied"){if($("#task-description-dialog")?.open)$("#task-description-dialog").close();clearInterval(poll);poll=null;$("#portal").hidden=true;$("#gate").hidden=false;}}
+ catch(err){error(err);if(err.code==="functions/permission-denied"){if($("#task-description-dialog")?.open)$("#task-description-dialog").close();if($("#add-task-dialog")?.open)$("#add-task-dialog").close();clearInterval(poll);poll=null;$("#portal").hidden=true;$("#gate").hidden=false;}}
 }
 $("#login").addEventListener("submit",async e=>{
  e.preventDefault();$("#status").textContent="Kontrollerer passord …";$("#enter").disabled=true;
@@ -75,7 +75,14 @@ $("#login").addEventListener("submit",async e=>{
 });
 document.querySelectorAll("[data-channel]").forEach(button=>button.addEventListener("click",()=>{channel=button.dataset.channel;document.querySelectorAll("[data-channel]").forEach(b=>b.classList.toggle("selected",b===button));refresh();}));
 
-$("#add-task").addEventListener("submit",async e=>{e.preventDefault();const button=e.currentTarget.querySelector("button");button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-add",sender:$("#task-author").value.trim(),text:$("#task-text").value.trim(),description:$("#task-description")?.value.trim()||""});$("#task-text").value="";if($("#task-description"))$("#task-description").value="";await refresh();}catch(err){error(err);}finally{button.disabled=false;}});
+$("#open-add-task")?.addEventListener("click",()=>{
+ if(evaluationOnly)return;
+ const dialog=$("#add-task-dialog"),status=$("#add-task-status");
+ if(status){status.hidden=true;status.textContent="";}
+ dialog.showModal();($("#task-author").value.trim()?$("#task-text"):$("#task-author")).focus();
+});
+$("#cancel-add-task")?.addEventListener("click",()=>$("#add-task-dialog").close());
+$("#add-task").addEventListener("submit",async e=>{e.preventDefault();const button=e.currentTarget.querySelector("button");button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-add",sender:$("#task-author").value.trim(),text:$("#task-text").value.trim(),description:$("#task-description")?.value.trim()||""});$("#task-text").value="";if($("#task-description"))$("#task-description").value="";if($("#add-task-dialog")?.open)$("#add-task-dialog").close();await refresh();}catch(err){error(err);const status=$("#add-task-status");if(status){status.textContent="Kunne ikkje lagre: "+(err.message||err);status.hidden=false;}}finally{button.disabled=false;}});
 $("#tasks").addEventListener("click",async e=>{const edit=e.target.closest("[data-description]");if(edit){const task=latestTasks.find(t=>t.id===edit.dataset.description);if(!task||evaluationOnly)return;editingTaskId=task.id;$("#description-task-title").textContent=task.text;$("#edit-task-description").value=task.description||"";$("#task-description-status").textContent="";$("#task-description-dialog").showModal();return;}const button=e.target.closest("[data-delete]");if(!button||!confirm("Slette di eiga oppgåve?"))return;button.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"task-delete",taskId:button.dataset.delete});await refresh();}catch(err){error(err);await refresh();}});
 $("#cancel-task-description")?.addEventListener("click",()=>$("#task-description-dialog").close());
 $("#task-description-form")?.addEventListener("submit",async e=>{
@@ -98,7 +105,7 @@ function resetNotebookForm(){ $("#committee-note-id").value="";$("#committee-not
 $("#committee-note-cancel").onclick=resetNotebookForm;
 $("#committee-notes").addEventListener("click",async ev=>{const del=ev.target.closest("[data-note-delete]");if(del){const n=notebookEntries.find(x=>x.id===del.dataset.noteDelete);if(!n||!confirm('Vil du slette notatet «'+(n.title||'Notat')+'»? Dette kan ikkje angrast.'))return;del.disabled=true;try{await call("arrangementCommitteeUpdate",{slot,action:"note-delete",noteId:n.id});$("#committee-note-status").textContent="Notatet er sletta.";resetNotebookForm();await refresh();}catch(err){$("#committee-note-status").textContent="Kunne ikkje slette: "+(err.message||"Ukjend feil");del.disabled=false;}return;}const btn=ev.target.closest("[data-note-edit]");if(!btn)return;const n=notebookEntries.find(x=>x.id===btn.dataset.noteEdit);if(!n)return;$("#committee-note-id").value=n.id;$("#committee-note-title").value=n.title||"Notat";$("#committee-note-author").value=n.author||"";$("#committee-note-text").value=n.text||"";$("#committee-note-form-heading").textContent="Rediger notat";$("#committee-note-submit").textContent="Lagre endringar";$("#committee-note-cancel").hidden=false;$("#committee-note-form").scrollIntoView({behavior:"smooth",block:"center"});});
 $("#committee-note-form").addEventListener("submit",async ev=>{ev.preventDefault();const btn=$("#committee-note-submit");btn.disabled=true;$("#committee-note-status").textContent="Lagrar …";try{const noteId=$("#committee-note-id").value;await call("arrangementCommitteeUpdate",{slot,action:noteId?"note-edit":"note-add",noteId:noteId||undefined,title:$("#committee-note-title").value.trim(),sender:$("#committee-note-author").value.trim(),text:$("#committee-note-text").value.trim()});resetNotebookForm();$("#committee-note-status").textContent="Notatboka er oppdatert.";await refresh();}catch(err){$("#committee-note-status").textContent="Kunne ikkje lagre: "+(err.message||"Ukjend feil");}finally{btn.disabled=false;}});
-$("#logout").onclick=async()=>{clearInterval(poll);poll=null;await logout();currentUid="";$("#portal").hidden=true;$("#gate").hidden=false;};
+$("#logout").onclick=async()=>{if($("#add-task-dialog")?.open)$("#add-task-dialog").close();clearInterval(poll);poll=null;await logout();currentUid="";$("#portal").hidden=true;$("#gate").hidden=false;};
 
 const refreshCommitteeFiles=mountSharedFiles({slot,listId:"committee-file-list",formId:"committee-file-form",inputId:"committee-file-input",statusId:"committee-file-status"});
 document.querySelector('[data-view="files"]')?.addEventListener("click",()=>refreshCommitteeFiles?.());
