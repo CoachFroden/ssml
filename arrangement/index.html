@@ -408,6 +408,10 @@ dialog.committee-share-dialog::backdrop{background:rgba(0,22,32,.72);backdrop-fi
 .task-description{margin:7px 0 3px;padding:8px 10px;border-left:2px solid #63aaa8;background:rgba(227,244,246,.8);border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere;color:#234b56;font-weight:400;line-height:1.5}
 #detail .task.done .task-details summary{text-decoration:line-through;color:#488575}
 @media(max-width:650px){#detail .task .task-details{flex:1 1 45%;min-width:0}}
+</style><style>
+dialog#editor #editor-fields:has(textarea[name="description"]){display:grid;gap:18px}
+dialog#editor #editor-fields:has(textarea[name="description"])>label{display:grid;gap:7px;line-height:1.4;margin:0}
+dialog#editor #editor-fields textarea[name="description"]{resize:vertical;min-height:94px}
 </style></head><body class="locked"><div id="access-gate"><form class="gate-card" id="access-form"><img class="gate-logo" src="./ssml-logo.png" alt="Samnanger Skulemusikklag"><h2>SSML Arrangement</h2><p>Skriv inn tilgangskoden for å opne portalen.</p><input id="access-code" type="password" autocomplete="off" placeholder="Tilgangskode" required><p id="access-error" aria-live="polite"></p><button class="primary" type="submit">Opne portalen</button></form></div>
 <header class="hero"><div class="hero-inner"><div class="brand">♫ SSML · SAMNANGER SKULEMUSIKKLAG</div><h1>Arrangement</h1><p>God planlegging, tydelege oppgåver og godt samarbeid – for alle komiteane våre.</p></div></header>
 <div class="ssml-app-logo"><img src="./ssml-logo.png" alt="Samnanger Skulemusikklag"></div>
