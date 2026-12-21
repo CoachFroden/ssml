@@ -123,7 +123,7 @@ import("./mobile-safe-print-v2.js?v=1").catch(error => console.error("Kunne ikkj
 
 const songDetailStyles = document.createElement("link");
 songDetailStyles.rel = "stylesheet";
-songDetailStyles.href = "./song-detail-polish.css?v=1";
+songDetailStyles.href = "./song-detail-polish.css?v=2";
 songDetailStyles.dataset.ssmlSongDetail = "true";
 document.head.append(songDetailStyles);
 
