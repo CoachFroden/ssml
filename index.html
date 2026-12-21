@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
   <link rel="stylesheet" href="features.css?v=10">
   <link rel="stylesheet" href="actions.css?v=10">
   <link rel="stylesheet" href="selection.css?v=12">
@@ -78,9 +78,9 @@
 
       <section id="archive-view" class="view page-wrap hidden">
         <div class="page-heading"><div><p class="eyebrow green">Samlinga</p><h1>Notearkiv</h1><p>Søk, filtrer og opne notar frå heile repertoaret.</p></div><button class="btn btn-primary" data-action="open-import">＋ Importer notar</button></div>
-        <div class="filter-bar"><div class="inline-search"><span>⌕</span><input id="archive-search" type="search" placeholder="Søk i arkivet …"></div><select id="archive-sort" aria-label="Sorter"><option value="newest">Nyaste først</option><option value="title">Tittel A–Å</option><option value="composer">Komponist A–Å</option></select></div>
+        <div class="filter-bar"><div class="inline-search"><span>⌕</span><input id="archive-search" type="search" placeholder="Søk etter song eller instrument …" aria-label="Søk i notearkivet"></div><select id="archive-instrument" aria-label="Filtrer etter instrument eller stemme"><option value="">Alle instrument / stemmer</option></select><select id="archive-sort" aria-label="Sorter"><option value="title" selected>Tittel A–Å</option><option value="newest">Nyaste først</option><option value="composer">Komponist A–Å</option></select></div>
         <p id="result-count" class="result-count"></p>
-        <div id="archive-grid" class="song-grid"></div>
+        <div id="archive-grid" class="song-grid archive-list"></div>
       </section>
 
       <section id="song-view" class="view page-wrap hidden">
@@ -141,7 +141,7 @@
   </dialog>
 
   <template id="empty-template"><div class="empty-state"><span>♫</span><h3>Ingen notar her enno</h3><p>Importer den første songen for å kome i gang.</p><button class="btn btn-primary" data-action="open-import">＋ Importer notar</button></div></template>
-  <script type="module" src="app.js?v=34"></script>
+  <script type="module" src="app.js?v=35"></script>
   <script type="module" src="mobile-safe-print-v2.js?v=20261021-6"></script>
   <script type="module" src="share-links.js?v=6"></script>
   <script type="module" src="password-reset.js?v=1"></script>
