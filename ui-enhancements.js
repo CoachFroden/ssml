@@ -179,18 +179,11 @@ function ensureHomeActions() {
       <span class="action-icon">♫</span>
       <span><strong>Notearkiv</strong><small>Finn og opne notar</small></span>
     </button>
-    <button class="home-action-card" type="button" data-ui-action="list">
-      <span class="action-icon">☷</span>
-      <span><strong>Songliste</strong><small>Enkel oversikt over alt</small></span>
-    </button>
     <button class="home-action-card" type="button" data-ui-action="import">
       <span class="action-icon">＋</span>
       <span><strong>Ny song</strong><small>Importer PDF-ar i arkivet</small></span>
     </button>
-    <button class="home-action-card" type="button" data-ui-action="share">
-      <span class="action-icon">↗</span>
-      <span><strong>Del liste</strong><small>Send repertoaroversikta</small></span>
-    </button>`;
+`;
 
   welcome.after(actions);
   actions.addEventListener("click", event => {
@@ -205,9 +198,23 @@ function ensureHomeActions() {
 }
 
 function setupUi() {
-  ensureListView();
-  ensureNavigation();
   ensureHomeActions();
+  const heading = $("#archive-view .page-heading");
+  if (heading && !$("#share-archive-catalog", heading)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "share-archive-catalog";
+    button.className = "btn btn-ghost";
+    button.textContent = "Del songoversikt";
+    button.title = "Del titlar, komponistar og arrangørar – ikkje PDF-notar";
+    button.addEventListener("click", shareSongList);
+    const actions = document.createElement("div");
+    actions.className = "archive-heading-actions";
+    const importButton = heading.querySelector('[data-action="open-import"]');
+    if (importButton) actions.append(importButton);
+    actions.append(button);
+    heading.append(actions);
+  }
 }
 
 async function showListView(event) {
@@ -404,7 +411,8 @@ getFirebaseServices()
         return;
       }
       refreshSongs().then(() => {
-        if (!$("#list-view")?.classList.contains("hidden")) renderSongList();
+        const view = $("#list-view");
+        if (view && !view.classList.contains("hidden")) renderSongList();
       }).catch(error => console.warn("Song list preloading failed", error));
     });
   })
