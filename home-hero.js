@@ -141,6 +141,8 @@ function loadHeroStyles() {
     /* Statistikk er nyttig andre stader, men tek unødig plass på den nye forsida. */
     #home-view .stats-grid { display:none !important; }
 
+    /* Nyleg lagt til: behold DOM for arkivets interne oppdateringar, men skjul seksjonen */
+    #home-view .ssml-recent-panel, #home-view > .section-heading, #home-view > #recent-grid { display:none !important; }
     /* Nyleg lagt til */
     .ssml-recent-panel {
       margin-top:4px;
@@ -346,13 +348,14 @@ function polishHomeActions() {
   const actions = document.querySelector('#home-view .home-actions');
   if (!actions || actions.dataset.ssmlPolished === 'true') return;
   actions.dataset.ssmlPolished = 'true';
-  const labels = [
-    ['Notearkiv','Søk og bla i notar'],
-    ['Songliste','Sjå og rediger lister'],
-    ['Ny song','Legg til i arkivet'],
-    ['Del liste','Del med andre']
-  ];
-  [...actions.querySelectorAll('.home-action-card')].forEach((card,index) => {
+  const labels = {
+    archive:['Notearkiv','Finn songar og notar'],
+    import:['Ny song','Legg til i arkivet'],
+    list:['Songliste','Sjå alle songane'],
+    share:['Del liste','Del med andre']
+  };
+  [...actions.querySelectorAll('.home-action-card')].forEach(card => {
+    const index = card.dataset.uiAction;
     const strong = card.querySelector('strong');
     const small = card.querySelector('small');
     if (labels[index]) {
@@ -369,6 +372,7 @@ function wrapRecentSection() {
   if (!home || !heading || !grid || heading.closest('.ssml-recent-panel')) return;
   const panel = document.createElement('section');
   panel.className = 'ssml-recent-panel';
+  panel.hidden = true;
   heading.before(panel);
   panel.append(heading, grid);
   const showAll = heading.querySelector('.text-btn');
@@ -470,6 +474,7 @@ async function refreshSongsForShell() {
 }
 
 function findSongForCard(card) {
+  if (card.dataset.songId) return allSongs.find(song => String(song.id) === card.dataset.songId) || null;
   const title = card.querySelector('h3')?.textContent?.trim();
   if (!title) return null;
   return allSongs.find(song => String(song.title || '').trim() === title) || null;
@@ -508,7 +513,8 @@ function decorateSongCards() {
     if (!old) card.append(favoriteButton(song));
     else {
       old.classList.toggle('active',active);
-      old.textContent = active ? '★' : '☆';
+      const symbol = active ? '★' : '☆';
+      if (old.textContent !== symbol) old.textContent = symbol;
       old.setAttribute('aria-label', active ? 'Fjern frå favorittar' : 'Legg til i favorittar');
     }
   });
@@ -531,10 +537,12 @@ function openSongViaArchive(song) {
   goCoreView('archive');
   const search = document.querySelector('#archive-search');
   if (!search) return;
+  const filter = document.querySelector('#archive-instrument');
+  if (filter) filter.value = '';
   search.value = song.title || '';
   search.dispatchEvent(new Event('input',{bubbles:true}));
   requestAnimationFrame(() => {
-    const card = [...document.querySelectorAll('#archive-grid .song-card')].find(item => item.querySelector('h3')?.textContent?.trim() === String(song.title || '').trim());
+    const card = [...document.querySelectorAll('#archive-grid .song-card')].find(item => item.dataset.songId ? item.dataset.songId === String(song.id) : item.querySelector('h3')?.textContent?.trim() === String(song.title || '').trim());
     if (card) card.click();
   });
 }
