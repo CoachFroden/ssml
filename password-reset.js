@@ -111,9 +111,8 @@ googleButton?.addEventListener("click", async () => {
   }
 });
 
-import("./ui-enhancements.js?v=2").catch(error => console.error("Kunne ikkje laste UI-forbetringar", error));
-import("./home-hero.js?v=4").catch(error => console.error("Kunne ikkje laste ny forside", error));
-import("./compact-song-list.js?v=1").catch(error => console.error("Kunne ikkje laste kompakt songliste", error));
+import("./ui-enhancements.js?v=3").catch(error => console.error("Kunne ikkje laste UI-forbetringar", error));
+import("./home-hero.js?v=5").catch(error => console.error("Kunne ikkje laste ny forside", error));
 import("./homepage-profile-fixes.js?v=2").catch(error => console.error("Kunne ikkje laste hero-/kontaktforbetringar", error));
 import("./contacts-ui-polish.js?v=1").catch(error => console.error("Kunne ikkje laste kontaktgrensesnitt", error));
 import("./contacts-logout.js?v=1").catch(error => console.error("Kunne ikkje laste utloggingsknappen", error));
