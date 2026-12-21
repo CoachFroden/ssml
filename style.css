@@ -45,3 +45,13 @@
  .archive-row-title strong{font-size:.9rem}
  .archive-row-count{font-size:.71rem}
 }
+
+/* Archive row has a separate, accessible favourite button. */
+#archive-grid .archive-row{grid-template-columns:minmax(0,1fr) 36px;padding:.2rem .65rem;gap:.45rem}
+#archive-grid .archive-open{display:grid;grid-template-columns:34px minmax(0,1fr) auto 12px;align-items:center;gap:.65rem;width:100%;min-height:54px;padding:.4rem .15rem;border:0;background:transparent;text-align:left;color:inherit;min-width:0}
+#archive-grid .archive-open:focus-visible{outline:2px solid var(--green-2);outline-offset:0;border-radius:6px}
+#archive-grid .archive-row .ssml-favorite-toggle{position:static;justify-self:end;align-self:center;box-shadow:none}
+#archive-view .archive-heading-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}
+#home-view .ssml-recent-panel,#home-view > .section-heading,#home-view > #recent-grid{display:none!important}
+@media(max-width:850px){#archive-view .page-heading{align-items:flex-start;flex-wrap:wrap}#archive-view .archive-heading-actions{justify-content:flex-start;gap:.4rem}#archive-view .archive-heading-actions .btn{font-size:.78rem;padding:.55rem .65rem;min-height:40px}}
+@media(max-width:520px){#archive-grid .archive-row{grid-template-columns:minmax(0,1fr) 32px;gap:.3rem;padding:.15rem .5rem}#archive-grid .archive-open{grid-template-columns:28px minmax(0,1fr) auto 9px;gap:.4rem;min-height:54px}#archive-grid .archive-row .ssml-favorite-toggle{width:32px;height:32px}}
