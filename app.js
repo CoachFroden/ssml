@@ -486,7 +486,7 @@ function useNativePdfPrint(part,choice,copies){
   if(!url)return false;
   const opened=window.open(url,"_blank");
   if(!opened){toast("Safari blokkerte PDF-en. Prøv å opne appen i Safari.","error");return true;}
-  toast("PDF-en er opna. Bruk Del → Skriv ut i Safari"+(copies>1?" og vel "+copies+" kopiar.":".");
+  toast("PDF-en er opna. Bruk Del → Skriv ut i Safari"+(copies>1?" og vel "+copies+" kopiar.":"."));
   return true;
 }
 async function handlePrint(event){event.preventDefault();const part=state.activePart,copies=Math.max(1,Number($("#copy-count").value)||1),choice=$("#page-choice").value;$("#print-dialog").close();if(!partSourceUrl(part)){toast("Dette er ein demo-note utan ei ekte PDF-fil.","error");return;}if(useNativePdfPrint(part,choice,copies))return;const pages=choice==="all"?(part.pageNumbers?.length?part.pageNumbers:Array.from({length:part.pageCount||state.pdfDoc?.numPages||1},(_,i)=>i+1)):[Number(choice)];await printPageNumbers(pages,copies);}
