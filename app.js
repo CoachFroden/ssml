@@ -48,7 +48,7 @@ function bindEvents() {
   $$('[data-close-dialog]').forEach(button=>button.addEventListener("click",()=>button.closest("dialog").close()));
   $("#menu-button").addEventListener("click",()=>$(".sidebar").classList.toggle("open"));
   $("#global-search").addEventListener("input",event=>{ $("#archive-search").value=event.target.value; showView("archive"); renderArchive(); });
-  $("#archive-search").addEventListener("input",renderArchive); $("#archive-sort").addEventListener("change",renderArchive);
+  $("#archive-search").addEventListener("input",renderArchive); $("#archive-sort").addEventListener("change",renderArchive); $("#archive-instrument")?.addEventListener("change",renderArchive);
   document.addEventListener("keydown",event=>{ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();$("#global-search").focus();} });
   const zone=$("#drop-zone"), input=$("#pdf-files"); input.addEventListener("change",()=>addFiles(input.files));
   ["dragenter","dragover"].forEach(name=>zone.addEventListener(name,event=>{event.preventDefault();zone.classList.add("drag");}));
@@ -78,7 +78,51 @@ function showLogin(){ $("#login-view").classList.remove("hidden");$("#app-shell"
 async function enterApp(user){ $("#login-view").classList.add("hidden");$("#app-shell").classList.remove("hidden");$("#user-name").textContent=user.displayName||user.email?.split("@")[0]||"SSML-brukar";$("#user-email").textContent=user.email||"Lokal modus"; try { state.songs=state.demo?[...demoSongs,...loadLocalSongs()]:await fetchSongs(); } catch(error){toast("Kunne ikkje hente arkivet.","error");state.songs=[];} renderAll();showView("home"); }
 function showView(name){ if(name!=="song"&&state.activeSong)clearPreviewPdfCache(); $$(".view").forEach(view=>view.classList.add("hidden"));$(`#${name}-view`)?.classList.remove("hidden");$$('.nav-item[data-view]').forEach(x=>x.classList.toggle("active",x.dataset.view===name));$(".sidebar").classList.remove("open"); if(name==="archive")renderArchive(); window.scrollTo({top:0,behavior:"smooth"}); }
 function renderAll(){ const parts=state.songs.flatMap(song=>song.parts||[]);$("#song-count").textContent=state.songs.length;$("#part-count").textContent=parts.length;$("#pdf-count").textContent=parts.length;renderCards($("#recent-grid"),[...state.songs].slice(0,6));renderArchive(); }
-function renderArchive(){ const term=$("#archive-search").value.toLowerCase().trim();let songs=state.songs.filter(song=>[song.title,song.composer,song.arranger].join(" ").toLowerCase().includes(term)); const sort=$("#archive-sort").value;songs.sort((a,b)=>sort==="title"?a.title.localeCompare(b.title,"no"):sort==="composer"?(a.composer||"").localeCompare(b.composer||"","no"):new Date(b.createdAt)-new Date(a.createdAt));$("#result-count").textContent=`${songs.length} ${songs.length===1?"song":"songar"}`;renderCards($("#archive-grid"),songs); }
+function archivePartNames(song){
+  return (song.parts||[]).map(part=>String(part.name||"").trim()).filter(Boolean);
+}
+function renderArchive(){
+  const container=$("#archive-grid"), instrument=$("#archive-instrument");
+  const previous=instrument?.value||"";
+  if(instrument){
+    const names=[...new Set(state.songs.flatMap(archivePartNames))].sort((a,b)=>a.localeCompare(b,"nn",{numeric:true}));
+    instrument.replaceChildren(new Option("Alle instrument / stemmer",""),...names.map(name=>new Option(name,name)));
+    instrument.value=names.includes(previous)?previous:"";
+  }
+  const term=$("#archive-search").value.toLocaleLowerCase("nn").trim();
+  const selected=instrument?.value||"";
+  const terms=term.split(/\s+/).filter(Boolean);
+  let songs=state.songs.filter(song=>{
+    const names=archivePartNames(song);
+    const text=[song.title,song.composer,song.arranger,...names].join(" ").toLocaleLowerCase("nn");
+    return terms.every(word=>text.includes(word))&&(!selected||names.includes(selected));
+  });
+  const sort=$("#archive-sort").value;
+  const byTitle=(a,b)=>(a.title||"").localeCompare(b.title||"","nn",{numeric:true,sensitivity:"base"});
+  songs.sort((a,b)=>sort==="title"?byTitle(a,b):sort==="composer"?((a.composer||"").localeCompare(b.composer||"","nn",{sensitivity:"base"})||byTitle(a,b)):((new Date(b.createdAt?.toDate?.()||b.createdAt)-new Date(a.createdAt?.toDate?.()||a.createdAt))||byTitle(a,b)));
+  $("#result-count").textContent=`${songs.length} ${songs.length===1?"song":"songar"}`;
+  container.classList.add("archive-list");
+  if(!songs.length&&(term||selected)){
+    container.innerHTML='<div class="archive-empty"><strong>Ingen songar funne</strong><p>Prøv eit anna søk eller fjern filteret.</p><button type="button" class="text-btn">Nullstill søk og filter</button></div>';
+    container.querySelector("button").addEventListener("click",()=>{$("#archive-search").value="";$("#global-search").value="";if(instrument)instrument.value="";renderArchive();});
+    return;
+  }
+  renderArchiveRows(container,songs);
+}
+function renderArchiveRows(container,songs){
+  container.replaceChildren();
+  if(!songs.length){renderCards(container,songs);return;}
+  for(const song of songs){
+    const row=document.createElement("button");
+    row.type="button";
+    row.className="song-card archive-row";
+    const names=[song.composer,song.arranger?"arr. "+song.arranger:""].filter(Boolean).join(" · ");
+    const count=song.parts?.length||0;
+    row.innerHTML=`<span class="archive-note-icon" aria-hidden="true">♫</span><span class="archive-row-title"><strong>${escapeHtml(song.title||"Utan tittel")}</strong>${names?`<small>${escapeHtml(names)}</small>`:""}</span><span class="archive-row-count">${count} ${count===1?"stemme":"stemmer"}</span><span class="archive-chevron" aria-hidden="true">›</span>`;
+    row.addEventListener("click",()=>openSong(song.id));
+    container.append(row);
+  }
+}
 function renderCards(container,songs){ container.innerHTML="";if(!songs.length){container.append($("#empty-template").content.cloneNode(true));container.querySelector('[data-action="open-import"]').addEventListener("click",()=>$("#import-dialog").showModal());return;} songs.forEach(song=>{const card=document.createElement("article");card.className="song-card";card.tabIndex=0;card.innerHTML=`<div class="cover"><span class="cover-badge">${song.mode==="combined"?"Samla PDF":"Separate stemmer"}</span></div><div class="song-card-body"><h3>${escapeHtml(song.title)}</h3><p>${escapeHtml(song.composer||"Ukjend komponist")}${song.arranger?` · arr. ${escapeHtml(song.arranger)}`:""}</p><div class="song-meta"><span>${song.parts?.length||0} stemmer</span><span>${formatDate(song.createdAt)}</span></div></div>`;card.addEventListener("click",()=>openSong(song.id));card.addEventListener("keydown",e=>{if(e.key==="Enter")openSong(song.id)});container.append(card);}); }
 
 function addFiles(fileList){ const pdfs=[...fileList].filter(file=>file.type==="application/pdf"||file.name.toLowerCase().endsWith(".pdf")); const rejected=[...fileList].length-pdfs.length;if(rejected)toast(`${rejected} fil(er) vart hoppa over fordi dei ikkje er PDF.`,"error");state.files=[...state.files,...pdfs].filter((file,index,all)=>all.findIndex(x=>x.name===file.name&&x.size===file.size)===index);renderFiles(); }
