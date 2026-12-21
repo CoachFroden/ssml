@@ -261,3 +261,74 @@
     min-height: 42px;
   }
 }
+/* Song heading: natural height at every width. Avoid a 300px flex basis
+   becoming vertical when the mobile header switches to column layout. */
+#song-view .detail-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+  padding: 20px 24px;
+  min-height: 0;
+}
+#song-view .detail-header > div:first-child {
+  flex: none;
+  min-width: 0;
+  width: auto;
+}
+#song-view .detail-header h1 {
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  line-height: 1.18;
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+#song-view .detail-header p {
+  margin: 5px 0 0;
+  font-size: .9rem;
+  line-height: 1.35;
+}
+#song-view .detail-admin { min-width: 0; max-width: 100%; }
+#song-view .detail-admin summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 9px;
+  background: rgba(255,255,255,.08);
+  color: #fff;
+  font-size: .82rem;
+  font-weight: 700;
+}
+#song-view .detail-admin summary::-webkit-details-marker { display: none; }
+#song-view .detail-admin summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+#song-view .detail-admin[open] summary span { transform: rotate(180deg); }
+#song-view .detail-admin .detail-actions {
+  margin-top: 8px;
+  min-width: 0;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#song-view .detail-admin:not([open]) .detail-actions { display: none; }
+#song-view .detail-admin .detail-actions > span { justify-self: start; }
+@media (max-width: 850px) {
+  #song-view .back-btn { margin-bottom: 10px; }
+  #song-view .detail-header {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 15px 16px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  #song-view .detail-header h1 { font-size: clamp(1.3rem, 5.5vw, 1.7rem); }
+  #song-view .detail-admin:not([open]) { justify-self: start; }
+  #song-view .detail-admin[open] { width: 100%; }
+  #song-view .parts-layout { margin-top: 10px; }
+  #song-view .parts-panel > .preview-toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+  #song-view .parts-panel > .preview-toolbar h2 { grid-column: auto; font-size: 1rem; }
+  #song-view .parts-panel > .preview-toolbar .text-btn { width: auto; padding: 6px 8px; font-size: .74rem; }
+}
