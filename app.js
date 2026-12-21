@@ -113,13 +113,13 @@ function renderArchiveRows(container,songs){
   container.replaceChildren();
   if(!songs.length){renderCards(container,songs);return;}
   for(const song of songs){
-    const row=document.createElement("button");
-    row.type="button";
+    const row=document.createElement("article");
+    row.dataset.songId=String(song.id);
     row.className="song-card archive-row";
     const names=[song.composer,song.arranger?"arr. "+song.arranger:""].filter(Boolean).join(" · ");
     const count=song.parts?.length||0;
-    row.innerHTML=`<span class="archive-note-icon" aria-hidden="true">♫</span><span class="archive-row-title"><strong>${escapeHtml(song.title||"Utan tittel")}</strong>${names?`<small>${escapeHtml(names)}</small>`:""}</span><span class="archive-row-count">${count} ${count===1?"stemme":"stemmer"}</span><span class="archive-chevron" aria-hidden="true">›</span>`;
-    row.addEventListener("click",()=>openSong(song.id));
+    row.innerHTML=`<button type="button" class="archive-open"><span class="archive-note-icon" aria-hidden="true">♫</span><span class="archive-row-title"><strong>${escapeHtml(song.title||"Utan tittel")}</strong>${names?`<small>${escapeHtml(names)}</small>`:""}</span><span class="archive-row-count">${count} ${count===1?"stemme":"stemmer"}</span><span class="archive-chevron" aria-hidden="true">›</span></button>`;
+    row.addEventListener("click",event=>{if(!event.target.closest(".ssml-favorite-toggle"))openSong(song.id);});
     container.append(row);
   }
 }
