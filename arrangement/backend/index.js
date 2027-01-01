@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 admin.initializeApp();
 const db = admin.firestore();
 const bootstrap = defineSecret("SSML_ARRANGEMENT_BOOTSTRAP");
+const committeePasswordSecret = defineSecret("SSML_COMMITTEE_PASSWORD_KEY");
 const base = "arrangementAccess";
 const credential=id=>db.doc(base+"/credentials/entries/"+id);
 const session=id=>db.doc(base+"/sessions/entries/"+id);
@@ -21,7 +22,85 @@ async function login(slot,password){if(typeof password!=="string"||password.leng
 exports.arrangementLogin=onCall({region:"europe-west1",enforceAppCheck:false},async request=>{const slot=request.data?.slot||"board";await throttle("login:"+slot+":"+(request.rawRequest.ip||"unknown"));return login(slot,request.data?.password);});
 async function requireBoard(request){if(!request.auth?.uid)throw new HttpsError("unauthenticated","Logg inn");const snap=await session(request.auth.uid).get();const s=snap.data();const cred=await credential(s?.role==="admin"?"admin":"board").get();if(!["board","admin"].includes(s?.role)||!s.expiresAt||s.expiresAt.toMillis()<=Date.now()||s.version!==cred.data()?.version)throw new HttpsError("permission-denied","Ingen styretilgang");}
 exports.arrangementInitialize=onCall({region:"europe-west1",secrets:[bootstrap]},async request=>{const initial=request.data?.password;if(!validPassword(initial))throw new HttpsError("invalid-argument","Bruk minst 10 teikn");if(request.data?.bootstrapSecret!==bootstrap.value())throw new HttpsError("permission-denied","Feil oppsettnÃ¸kkel");const ref=credential("board");await db.runTransaction(async tx=>{if((await tx.get(ref)).exists)throw new HttpsError("already-exists","Styrekoden er allereie sett");tx.create(ref,{...sealed(initial),version:1});});return {ok:true};});
-exports.arrangementSetPassword=onCall({region:"europe-west1"},async request=>{await requireBoard(request);const slot=request.data?.slot,password=request.data?.password;if(slot==="board")await requireAdminSession(request);else if(!validEventId(slot))throw new HttpsError("invalid-argument","Ukjend komitÃ©");if(slot==="board"?!validPassword(password):!(typeof password==="string"&&password.length>=6&&password.length<=128))throw new HttpsError("invalid-argument",slot==="board"?"Bruk minst 10 teikn":"Bruk minst 6 teikn");const ref=credential(slot);await db.runTransaction(async tx=>{const old=await tx.get(ref);const nextVersion=(old.data()?.version||0)+1;tx.set(ref,{...sealed(password),version:nextVersion});if(slot!=="board")tx.set(db.doc("arrangementFileAccess/"+slot),{version:nextVersion},{merge:true});});return {ok:true};});
+// Only the board may query or recover a committee credential. Board/admin
+// credentials are never eligible for reversible storage or retrieval.
+function committeeCredentialSlot(slot){
+ if(!validEventId(slot)||slot==="board"||slot==="admin")throw new HttpsError("invalid-argument","Ukjend komité");
+ return slot;
+}
+function requireCommitteeEvent(snapshot,slot){
+ if(!(snapshot.data()?.events||[]).some(event=>event.id===slot))throw new HttpsError("not-found","Arrangementet finst ikkje");
+}
+function committeeKey(){
+ const encoded=String(committeePasswordSecret.value()||"").trim();
+ const key=Buffer.from(encoded,"base64");
+ if(key.length!==32||key.toString("base64")!==encoded)throw new HttpsError("failed-precondition","Krypteringsnøkkelen er ikkje konfigurert");
+ return key;
+}
+function committeePasswordAad(slot,version){return Buffer.from(JSON.stringify(["ssml-committee-password",slot,version]),"utf8");}
+function encryptCommitteePassword(password,slot,version,key){
+ const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",key,iv,{authTagLength:16});
+ cipher.setAAD(committeePasswordAad(slot,version));
+ const ciphertext=Buffer.concat([cipher.update(password,"utf8"),cipher.final()]);
+ return {format:1,iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),ciphertext:ciphertext.toString("base64")};
+}
+function hasRecoverablePassword(record){
+ const encrypted=record?.encryptedPassword;
+ return !!(record?.salt&&record?.hash&&encrypted?.format===1&&typeof encrypted.iv==="string"&&typeof encrypted.tag==="string"&&typeof encrypted.ciphertext==="string");
+}
+function decryptCommitteePassword(record,slot,key){
+ const encrypted=record.encryptedPassword;
+ const decipher=crypto.createDecipheriv("aes-256-gcm",key,Buffer.from(encrypted.iv,"base64"),{authTagLength:16});
+ decipher.setAAD(committeePasswordAad(slot,record.version));
+ decipher.setAuthTag(Buffer.from(encrypted.tag,"base64"));
+ const password=Buffer.concat([decipher.update(Buffer.from(encrypted.ciphertext,"base64")),decipher.final()]).toString("utf8");
+ if(!check(password,record))throw Error("Credential mismatch");
+ return password;
+}
+exports.arrangementCommitteePasswordStatus=onCall({region:"europe-west1"},async request=>{
+ await requireBoard(request);
+ const slot=committeeCredentialSlot(request.data?.slot);
+ const [arrangements,stored]=await Promise.all([arrangementStore.get(),credential(slot).get()]);
+ requireCommitteeEvent(arrangements,slot);
+ const record=stored.data();
+ return {configured:!!(record?.salt&&record?.hash),canReveal:hasRecoverablePassword(record)};
+});
+exports.arrangementRevealCommitteePassword=onCall({region:"europe-west1",secrets:[committeePasswordSecret]},async request=>{
+ await requireBoard(request);
+ const slot=committeeCredentialSlot(request.data?.slot);
+ const [arrangements,stored]=await Promise.all([arrangementStore.get(),credential(slot).get()]);
+ requireCommitteeEvent(arrangements,slot);
+ const record=stored.data();
+ if(!hasRecoverablePassword(record))throw new HttpsError("failed-precondition","Passordet må registrerast på nytt før det kan visast");
+ try{
+  const password=decryptCommitteePassword(record,slot,committeeKey());
+  return {password};
+ }catch{
+  throw new HttpsError("failed-precondition","Passordet kan ikkje visast. Registrer det på nytt.");
+ }
+});
+exports.arrangementSetPassword=onCall({region:"europe-west1",secrets:[committeePasswordSecret]},async request=>{
+ await requireBoard(request);
+ const slot=request.data?.slot,password=request.data?.password,board=slot==="board";
+ if(board)await requireAdminSession(request);else committeeCredentialSlot(slot);
+ if(board?!validPassword(password):!(typeof password==="string"&&password.length>=6&&password.length<=128))throw new HttpsError("invalid-argument",board?"Bruk minst 10 teikn":"Bruk minst 6 teikn");
+ const key=board?null:committeeKey(),ref=credential(slot);
+ return db.runTransaction(async tx=>{
+  const old=await tx.get(ref),record=old.data();
+  if(!board)requireCommitteeEvent(await tx.get(arrangementStore),slot);
+  // Re-entering the existing committee password only adds its encrypted
+  // representation. It must not invalidate committee sessions.
+  const same=!board&&check(password,record);
+  const nextVersion=same?(record.version||1):(record?.version||0)+1;
+  if(board)tx.set(ref,{...sealed(password),version:nextVersion});
+  else{
+   const credentials=same?{salt:record.salt,hash:record.hash}:sealed(password);
+   tx.set(ref,{...credentials,version:nextVersion,encryptedPassword:encryptCommitteePassword(password,slot,nextVersion,key)});
+   tx.set(db.doc("arrangementFileAccess/"+slot),{version:nextVersion},{merge:true});
+  }
+  return {ok:true,changed:!same,canReveal:!board};
+ });
+});
 
 exports.arrangementSetOpen=onCall({region:"europe-west1"},async request=>{
   await requireBoard(request);

@@ -455,6 +455,20 @@ dialog#editor #editor-fields textarea[name="description"]{resize:vertical;min-he
 #detail #committee-lead-status:empty{display:none}
 #detail #committee-list .family-contact summary{flex-wrap:wrap;gap:5px 9px}
 #detail #committee-list .committee-lead-badge{display:inline-block;font-size:11px;font-weight:750;color:#12585f;background:#dcefeb;border:1px solid #a9d6cd;padding:3px 7px;border-radius:6px;overflow-wrap:anywhere;max-width:100%}
+</style><style>
+.committee-password-dialog [hidden]{display:none!important}
+.committee-password-dialog #committee-password-tools,.committee-password-dialog #password-edit-fields{display:grid;gap:10px;min-width:0}
+.committee-password-dialog .pw-state{margin:0!important;text-align:center;padding:11px 8px;border-radius:10px;background:#ffffff12;border:1px solid #b8d1d855;color:#f4e9ce;font-size:15px;font-weight:750}
+.committee-password-dialog .pw-state[data-state="set"]{background:#d4f0e5;color:#135646;border-color:#b3e0cf}
+.committee-password-dialog .pw-state[data-state="unset"]{background:#fff1d6;color:#71501c;border-color:#e4c68a}
+.committee-password-dialog #password-state-hint,.committee-password-dialog #password-edit-hint{margin:0;font-size:12px;line-height:1.5;color:#f4e9ce}
+.committee-password-dialog #password-state-hint:empty{display:none}
+.committee-password-dialog .pw-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.committee-password-dialog .pw-actions>button,.committee-password-dialog .pw-close{width:100%!important;min-width:0!important;min-height:44px!important;margin:0!important;padding:9px 7px!important;white-space:normal;line-height:1.3}
+.committee-password-dialog #password-reveal{display:grid;gap:8px;text-align:center}
+.committee-password-dialog #password-revealed{display:block;overflow-wrap:anywhere;white-space:pre-wrap;padding:11px;background:#f4faf9;color:#173e50;border-radius:9px;font:700 16px/1.45 system-ui,sans-serif;user-select:text}
+.committee-password-dialog #password-link{margin:3px 0!important}
+.committee-password-dialog #password-status:empty{display:none}
 </style><link rel="stylesheet" href="./event-about.css?v=1"></head><body class="locked"><div id="access-gate"><form class="gate-card" id="access-form"><img class="gate-logo" src="./ssml-logo.png" alt="Samnanger Skulemusikklag"><h2>SSML Arrangement</h2><p>Skriv inn tilgangskoden for å opne portalen.</p><input id="access-code" type="password" autocomplete="off" placeholder="Tilgangskode" required><p id="access-error" aria-live="polite"></p><button class="primary" type="submit">Opne portalen</button></form></div>
 <header class="hero"><div class="hero-inner"><div class="brand">♫ SSML · SAMNANGER SKULEMUSIKKLAG</div><h1>Arrangement</h1><p>God planlegging, tydelege oppgåver og godt samarbeid – for alle komiteane våre.</p></div></header>
 <div class="ssml-app-logo"><img src="./ssml-logo.png" alt="Samnanger Skulemusikklag"></div>
@@ -887,7 +901,7 @@ document.querySelector('#export-arrangements')?.addEventListener('click',()=>{co
 
 window.ssmlSetEvents=(incoming)=>{events=incoming;renderEvents();if(active&&current())renderDetail();renderContacts()};window.ssmlRenderEvents=()=>{renderEvents();if(active&&current())renderDetail();renderContacts()};renderEvents();const requested=new URLSearchParams(location.search).get('event');if(requested&&events.some(e=>e.id===requested)){active=requested;navigate('detail')}
 </script>
-<script type="module" src="./board-auth.js"></script>
+<script type="module" src="./board-auth.js?v=committee-password-1"></script>
 <script id="detail-tab-controller">
 (function(){
 let selected="tasks";
