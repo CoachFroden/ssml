@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+const dayStart=html.indexOf('function eventDay('),dayEnd=html.indexOf('function isPastEvent(',dayStart);
+const groupStart=html.indexOf('function splitEventOverview('),groupEnd=html.indexOf('function overviewDate(',groupStart);
+assert(dayStart>=0&&groupStart>=0);
+const c={};vm.createContext(c);vm.runInContext(html.slice(dayStart,dayEnd)+html.slice(groupStart,groupEnd),c);
+const original=[{id:'old',name:'Julekonsert',date:'2026-12-17'},{id:'undated',name:'Andeslepp',date:'',year:2027},{id:'later',name:'Basar',date:'2027-02-20'},{id:'today',name:'I dag',date:'2027-01-01'},{id:'newest-done',name:'Nyttår',date:'2026-12-31'},{id:'invalid',name:'Ugyldig dato',date:'2027-02-30'}];
+const snapshot=JSON.stringify(original),result=c.splitEventOverview(original,'2027-01-01');
+assert.deepEqual(Array.from(result.upcoming,e=>e.id),['today','later','undated','invalid']);
+assert.deepEqual(Array.from(result.completed,e=>e.id),['newest-done','old']);
+assert.equal(JSON.stringify(original),snapshot);
+assert.equal(c.splitEventOverview([],'2027-01-01').completed.length,0);
+assert(html.includes('id="event-completed-group" open hidden'));assert(html.includes('Ventar på arkivering'));
+console.log('PASS: upcoming and same-day events first in date order, undated/invalid dates remain planned, completed newest first, no data mutation.');
