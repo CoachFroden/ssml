@@ -1,0 +1,42 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(require('node:path').join(__dirname,'index.js'),'utf8');
+class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
+const docs=new Map(),objects=new Set();
+let failCopy=false,afterCopy=null;
+const ref=path=>({path,get:async()=>snap(path),set:async(v,o)=>docs.set(path,structuredClone(o?.merge?{...docs.get(path),...v}:v))});
+const snap=path=>({id:path.split('/').pop(),exists:docs.has(path),data:()=>structuredClone(docs.get(path)),ref:ref(path)});
+const db={doc:ref,collection:path=>({doc:id=>ref(path+'/'+id),get:async()=>({docs:[...docs.keys()].filter(k=>k.startsWith(path+'/')&&!k.slice(path.length+1).includes('/')).map(snap)})}),runTransaction:async fn=>{
+ const writes=[],tx={get:r=>r.get(),create:(r,v)=>writes.push([r,v,false]),set:(r,v,o)=>writes.push([r,v,!!o?.merge]),update:(r,v)=>writes.push([r,v,true])};
+ const result=await fn(tx);for(const [r,v,merge] of writes)docs.set(r.path,structuredClone(merge?{...docs.get(r.path),...v}:v));return result;
+}};
+const file=name=>({name,exists:async()=>[objects.has(name)],copy:async target=>{if(failCopy)throw Error('copy failed');objects.add(target.name);if(afterCopy){afterCopy();afterCopy=null;}},getSignedUrl:async()=>['https://test.invalid/file']});
+const bucket={getFiles:async({prefix})=>[[...objects].filter(x=>x.startsWith(prefix)).map(file)],file};
+const c={db,admin:{storage:()=>({bucket:()=>bucket}),firestore:{FieldValue:{serverTimestamp:()=>0},Timestamp:{fromMillis:n=>n}}},HttpsError,exports:{},onCall:(_opts,fn)=>fn,requireBoard:async req=>{if(!req.auth)throw new HttpsError('unauthenticated','Login');if(req.auth.role!=='board')throw new HttpsError('permission-denied','Board only')},validEventId:s=>typeof s==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(s),arrangementStore:ref('arrangementData/main')};
+vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const archiveCollection='),source.indexOf('async function requireCommittee(')),c);
+const past={id:'past',date:'2020-01-01',year:2020,name:'Basar',open:true,tasks:[{id:'t',text:'Oppgåve',description:'Detalj',done:true}],people:[{id:'p',name:'Person',phone:'123'}],committeeLeadId:'p',messages:[{text:'Melding'}],notes:[{text:'Notat'}],arrangementAbout:{title:'Om',text:'Info'},extra:{retained:true}};
+const future={id:'future',date:'2099-01-01',year:2099,name:'Framtid',open:true,tasks:[],people:[],messages:[]};
+const main='arrangementData/main',legacy='arrangementHistory/past',manual='arrangementManualArchive/past';
+docs.set(main,{events:[past,future],revision:1});docs.set(legacy,{event:{...past,notes:[{text:'Tidlegare versjon'}]}});
+docs.set('arrangementHistory/old',{event:{...past,id:'old',name:'Gamalt'}});
+docs.set('arrangementEvaluations/past',{fields:{good:'Bra',improve:'Betre',tips:'Tips'}});
+objects.add('arrangementFiles/past/one.pdf');objects.add('arrangementArchiveFiles/past/old.pdf');
+const req=(data,role='board')=>({auth:role?{role}:null,data}),read=c.exports.arrangementHistoryRead,move=c.exports.arrangementArchiveMove,write=c.exports.arrangementWriteAll,archiveFiles=c.exports.arrangementArchiveFiles;
+(async()=>{
+ const initial=await read(req({}));assert.deepEqual(Array.from(initial.events,e=>e.id),['old']);assert(!docs.has(manual));
+ for(const role of [null,'committee'])await assert.rejects(move(req({slot:'past',revision:1},role)),e=>['unauthenticated','permission-denied'].includes(e.code));
+ await assert.rejects(move(req({slot:'future',revision:1})),e=>e.code==='failed-precondition');
+ await assert.rejects(move(req({slot:'past',revision:0})),e=>e.code==='aborted');
+ await assert.rejects(write(req({events:[future],revision:1})),e=>e.code==='failed-precondition');
+ failCopy=true;await assert.rejects(move(req({slot:'past',revision:1})),/copy failed/);assert.equal(docs.get(main).events.length,2);assert(!docs.has(manual));
+ failCopy=false;afterCopy=()=>docs.set(main,{events:[{...past,notes:[{text:'Nyaste'}]},future],revision:2});
+ await assert.rejects(move(req({slot:'past',revision:1})),e=>e.code==='aborted');assert(!docs.has(manual));
+ const latest=docs.get(main).events[0];const result=await move(req({slot:'past',revision:2}));
+ assert.equal(result.revision,3);assert.deepEqual(Array.from(result.events,e=>e.id),['future']);assert.deepEqual(docs.get(manual).event,latest);
+ assert.equal(docs.get(legacy).event.notes[0].text,'Tidlegare versjon');assert.equal(docs.get('arrangementFileAccess/past').open,false);assert(objects.has('arrangementFiles/past/one.pdf'));
+ assert.deepEqual(docs.get(manual).files.map(f=>f.name).sort(),['old.pdf','one.pdf']);
+ const history=await read(req({}));assert.equal(history.events.length,2);assert.equal(history.events.find(e=>e.id==='past').evaluation.good,'Bra');
+ const files=await archiveFiles(req({slot:'past',action:'list'}));assert.deepEqual(Array.from(files.files,f=>f.key).sort(),['old.pdf','one.pdf']);
+ await assert.rejects(write(req({events:[latest,future],revision:3})),e=>e.code==='failed-precondition');
+ assert(!source.includes('archivePastEvents'));assert(!source.includes('if(evaluationHasEnded(event))tx.set(archiveCollection'));
+ console.log('PASS: explicit board move only, legacy preserved, complete snapshot and file inventory, failed copy and stale revision safe, source files retained, committee access closed, no reinsert.');
+})().catch(e=>{console.error(e);process.exit(1)});

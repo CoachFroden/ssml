@@ -181,6 +181,20 @@ const invoke=async(name,data)=>{
 };
 window.ssmlReopenEvaluation=async slot=>invoke("arrangementEvaluation",{slot,action:"reopen",days:14});
 window.ssmlLoadHistory=async()=>{const data=await invoke("arrangementHistoryRead",{});return data.events||[];};
+window.ssmlArchiveMove=slot=>{
+ if(!verified||!window.ssmlFirebaseReady) return Promise.reject(Error("Logg inn og last inn arrangementa på nytt."));
+ pendingWrites++;
+ const operation=writeQueue.then(async()=>{
+  const result=await invoke("arrangementArchiveMove",{slot,revision});
+  revision=result.revision;
+  window.ssmlSetEvents(result.events);
+  syncMessage.textContent="Firebase: arrangementet er flytta til arkivet";
+  return result;
+ }).finally(()=>{pendingWrites--;});
+ writeQueue=operation.catch(()=>{});
+ operation.catch(()=>{if(verified&&!pendingWrites)loadFirebaseEvents();});
+ return operation;
+};
 async function loadFirebaseEvents(){
  if(loading||pendingWrites)return;
  loading=true;

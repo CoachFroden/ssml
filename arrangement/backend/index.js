@@ -247,9 +247,9 @@ exports.arrangementPublicName=onCall({region:"europe-west1"},async request=>{
  if(!event)return {name:null};
  return {name:String(event.name||"").slice(0,150)};
 });
-// Permanent, read-only snapshots of completed arrangements. Archive is created on first board read after the date passes.
+// Legacy automatic snapshots remain untouched. Manual snapshots are independent so a move never overwrites an older backup.
 const archiveCollection=db.collection("arrangementHistory");
-function archiveDatePassed(event){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(event.date||"")))return false;const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Oslo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());return event.date<today;}
+const manualArchiveCollection=db.collection("arrangementManualArchive");
 const archiveBucket=admin.storage().bucket();
 async function archiveEventFiles(slot){
  const prefix="arrangementFiles/"+slot+"/",destination="arrangementArchiveFiles/"+slot+"/";
@@ -266,26 +266,55 @@ async function archiveEventFiles(slot){
  }
  return files;
 }
-async function archivePastEvents(events){
- const past=events.filter(e=>archiveDatePassed(e)&&validEventId(e.id));
- for(const event of past){
-  const ref=archiveCollection.doc(event.id);
-  await db.runTransaction(async tx=>{const existing=await tx.get(ref);if(!existing.exists)tx.create(ref,{event,archivedAt:admin.firestore.FieldValue.serverTimestamp(),filesComplete:false});});
-  // Idempotent: missing copies are retried whenever the archive is read or updated.
-  const files=await archiveEventFiles(event.id);
-  await ref.set({files,filesComplete:true,filesCheckedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
- }
+// Include existing archive copies, even if the original file was removed later.
+async function archiveInventory(slot){
+ const prefix="arrangementArchiveFiles/"+slot+"/";
+ const [existing]=await archiveBucket.getFiles({prefix});
+ return existing.filter(f=>f.name.startsWith(prefix)&&f.name!==prefix&&!f.name.slice(prefix.length).includes("/")).map(f=>({name:f.name.slice(prefix.length),path:f.name}));
 }
+async function preserveArchiveFiles(slot){
+ await archiveEventFiles(slot);
+ return archiveInventory(slot);
+}
+async function archiveRecord(slot){
+ const manual=await manualArchiveCollection.doc(slot).get();
+ if(manual.exists)return manual;
+ const legacy=await archiveCollection.doc(slot).get();
+ return legacy;
+}
+exports.arrangementArchiveMove=onCall({region:"europe-west1",timeoutSeconds:540},async request=>{
+ await requireBoard(request);
+ const slot=request.data?.slot,revision=request.data?.revision;
+ if(!validEventId(slot)||!Number.isInteger(revision))throw new HttpsError("invalid-argument","Ugyldig arrangement");
+ const initial=await arrangementStore.get(),event=(initial.data()?.events||[]).find(e=>e.id===slot);
+ if(!event)throw new HttpsError("not-found","Arrangementet finst ikkje");
+ if(initial.data().revision!==revision)throw new HttpsError("aborted","Data er endra. Last inn på nytt.");
+ if(!evaluationHasEnded(event))throw new HttpsError("failed-precondition","Arrangementet må vere avslutta før arkivering");
+ // Never delete original storage objects. If copying fails, the event stays active.
+ const files=await preserveArchiveFiles(slot);
+ return db.runTransaction(async tx=>{
+  const fresh=await tx.get(arrangementStore),ref=manualArchiveCollection.doc(slot),existing=await tx.get(ref);
+  const current=fresh.data()?.events||[],latest=current.find(e=>e.id===slot);
+  if(!latest||existing.exists)throw new HttpsError("aborted","Arrangementet er allereie flytta eller endra. Last inn på nytt.");
+  if(fresh.data().revision!==revision||!evaluationHasEnded(latest))throw new HttpsError("aborted","Data er endra. Last inn på nytt.");
+  const remaining=current.filter(e=>e.id!==slot);
+  // Snapshot every field, including messages, contacts, committee lead, about text and all task fields.
+  tx.create(ref,{event:latest,archivedAt:admin.firestore.FieldValue.serverTimestamp(),files,filesComplete:true});
+  tx.update(arrangementStore,{events:remaining,revision:revision+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  tx.set(db.doc("arrangementFileAccess/"+slot),{open:false,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+  return {events:remaining,revision:revision+1};
+ });
+});
 exports.arrangementArchiveFiles=onCall({region:"europe-west1"},async request=>{
  await requireBoard(request);
  const slot=request.data?.slot,action=request.data?.action||"list";
  if(!validEventId(slot))throw new HttpsError("invalid-argument","Ugyldig arrangement");
- const record=await archiveCollection.doc(slot).get();
+ const record=await archiveRecord(slot);
  if(!record.exists)throw new HttpsError("not-found","Arrangementet er ikkje arkivert");
  const event=record.data().event;
  if(action==="list"){
   // Reconcile new uploads before returning the file inventory.
-  const files=await archiveEventFiles(slot);
+  const files=await preserveArchiveFiles(slot);
   await record.ref.set({files,filesComplete:true,filesCheckedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return {files:files.map(f=>({name:f.name.replace(/^[0-9]+_[a-z0-9]+_/,""),key:f.name}))};
  }
@@ -352,7 +381,21 @@ exports.arrangementEvaluation=onCall({region:"europe-west1"},async request=>{
  const record=(await ref.get()).data()||{};
  return {fields:record.fields||{good:"",improve:"",tips:""},open:evaluationIsOpen(event,record),notStarted:!evaluationHasEnded(event),reopenUntil:record.reopenUntil?.toDate().toISOString()||null,deadline:event.date};
 });
-exports.arrangementHistoryRead=onCall({region:"europe-west1"},async request=>{await requireBoard(request);const current=await arrangementStore.get();await archivePastEvents(current.data()?.events||[]);const snap=await archiveCollection.limit(100).get();const events=await Promise.all(snap.docs.map(async d=>{const event=d.data().event;const evaluation=(await evaluationCollection.doc(event.id).get()).data();return {...event,evaluation:evaluation?.fields||null};}));return {events};});
+exports.arrangementHistoryRead=onCall({region:"europe-west1"},async request=>{
+ await requireBoard(request);
+ const [current,manual,legacy]=await Promise.all([arrangementStore.get(),manualArchiveCollection.get(),archiveCollection.get()]);
+ const active=new Set((current.data()?.events||[]).map(e=>e.id));
+ const records=new Map();
+ // Old snapshots for still-active arrangements are backups, not archive entries.
+ for(const doc of legacy.docs)if(!active.has(doc.id))records.set(doc.id,doc);
+ for(const doc of manual.docs)if(!active.has(doc.id))records.set(doc.id,doc);
+ const events=await Promise.all([...records.values()].map(async d=>{
+  const event=d.data().event;
+  const evaluation=(await evaluationCollection.doc(d.id).get()).data();
+  return {...event,evaluation:evaluation?.fields||null};
+ }));
+ return {events};
+});
 exports.arrangementReadAll=onCall({region:"europe-west1"},async request=>{
  await requireBoard(request);
  const snap=await arrangementStore.get();
@@ -363,12 +406,13 @@ exports.arrangementWriteAll=onCall({region:"europe-west1"},async request=>{
  const events=request.data?.events,revision=request.data?.revision;
  if(!Array.isArray(events)||events.length>100||!Number.isInteger(revision)||JSON.stringify(events).length>800000)throw new HttpsError("invalid-argument","Ugyldige arrangementsdata");
  for(const e of events){if(!e||typeof e.id!=="string"||typeof e.name!=="string"||(e.accessUntil!=null&&e.accessUntil!==""&&!validDate(e.accessUntil))||!Array.isArray(e.tasks)||!Array.isArray(e.people)||!Array.isArray(e.messages))throw new HttpsError("invalid-argument","Ugyldig arrangement");}
- const previous=await arrangementStore.get();
- await archivePastEvents(previous.data()?.events||[]);
  return db.runTransaction(async tx=>{
   const old=await tx.get(arrangementStore);
   const current=old.exists?old.data().revision:0;
   if(current!==revision)throw new HttpsError("aborted","Data er endra frå ei anna eining. Last inn på nytt.");
+  if((old.data()?.events||[]).some(e=>evaluationHasEnded(e)&&!events.some(next=>next.id===e.id)))throw new HttpsError("failed-precondition","Avslutta arrangement må flyttast til arkivet, ikkje slettast.");
+  const existingIds=new Set((old.data()?.events||[]).map(e=>e.id));
+  for(const event of events)if(validEventId(event.id)&&!existingIds.has(event.id)&&(await tx.get(manualArchiveCollection.doc(event.id))).exists)throw new HttpsError("failed-precondition","Arkiverte arrangement kan ikkje leggjast tilbake som aktive ved vanleg lagring.");
   tx.set(arrangementStore,{events,revision:current+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});for(const event of events){if(validEventId(event.id)){tx.set(db.doc("arrangementFileAccess/"+event.id),{...fileAccessFields(event),updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}}for(const removed of old.data()?.events||[])if(validEventId(removed.id)&&!events.some(e=>e.id===removed.id))tx.set(db.doc("arrangementFileAccess/"+removed.id),{open:false},{merge:true});
 
   return {revision:current+1};
@@ -474,7 +518,6 @@ exports.arrangementCommitteeUpdate=onCall({region:"europe-west1"},async request=
 }else if(action==="note-add"){if(typeof request.data?.title!=="string"||!request.data.title.trim()||request.data.title.length>120)throw new HttpsError("invalid-argument","Ugyldig overskrift");if(typeof sender!=="string"||!sender.trim()||sender.length>100||typeof text!=="string"||!text.trim()||text.length>2000)throw new HttpsError("invalid-argument","Ugyldig notat");event.notes=Array.isArray(event.notes)?event.notes:[];if(event.notes.length>=500)throw new HttpsError("resource-exhausted","For mange notat");event.notes.push({id:crypto.randomUUID(),title:request.data.title.trim(),author:sender.trim(),text:text.trim(),date:new Date().toLocaleString("nn-NO",{timeZone:"Europe/Oslo"})});}else{event.messages.push({id:crypto.randomUUID(),sender:sender.trim(),text:text.trim(),recipient,role:"committee",date:new Date().toLocaleString("nn-NO",{timeZone:"Europe/Oslo"})});
   }
   tx.update(arrangementStore,{events,revision:snap.data().revision+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
-  if(evaluationHasEnded(event))tx.set(archiveCollection.doc(slot),{event,archivedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return {ok:true};
  });
 });
