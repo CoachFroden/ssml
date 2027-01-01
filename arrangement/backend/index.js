@@ -244,8 +244,10 @@ exports.arrangementPublicName=onCall({region:"europe-west1"},async request=>{
  if(!validEventId(slot))throw new HttpsError("invalid-argument","Ugyldig arrangement");
  const snap=await arrangementStore.get();
  const event=(snap.data()?.events||[]).find(e=>e.id===slot);
- if(!event)return {name:null};
- return {name:String(event.name||"").slice(0,150)};
+ if(!event)return {name:null,accessState:"unavailable"};
+ // Only disclose the same public name plus a coarse access state; never credentials or event contents.
+ const accessState=fullCommitteeAccess(event)?"open":(evaluationHasEnded(event)||deadlinePassed(event))?"limited":"closed";
+ return {name:String(event.name||"").slice(0,150),accessState};
 });
 // Legacy automatic snapshots remain untouched. Manual snapshots are independent so a move never overwrites an older backup.
 const archiveCollection=db.collection("arrangementHistory");
