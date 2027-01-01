@@ -469,7 +469,7 @@ dialog#editor #editor-fields textarea[name="description"]{resize:vertical;min-he
 .committee-password-dialog #password-revealed{display:block;overflow-wrap:anywhere;white-space:pre-wrap;padding:11px;background:#f4faf9;color:#173e50;border-radius:9px;font:700 16px/1.45 system-ui,sans-serif;user-select:text}
 .committee-password-dialog #password-link{margin:3px 0!important}
 .committee-password-dialog #password-status:empty{display:none}
-</style><link rel="stylesheet" href="./event-about.css?v=1"><link rel="stylesheet" href="./event-heading.css?v=1"><link rel="stylesheet" href="./archive.css?v=1"></head><body class="locked"><div id="access-gate"><form class="gate-card" id="access-form"><img class="gate-logo" src="./ssml-logo.png" alt="Samnanger Skulemusikklag"><h2>SSML Arrangement</h2><p>Skriv inn tilgangskoden for å opne portalen.</p><input id="access-code" type="password" autocomplete="off" placeholder="Tilgangskode" required><p id="access-error" aria-live="polite"></p><button class="primary" type="submit">Opne portalen</button></form></div>
+</style><link rel="stylesheet" href="./event-about.css?v=1"><link rel="stylesheet" href="./event-heading.css?v=1"><link rel="stylesheet" href="./archive.css?v=2"></head><body class="locked"><div id="access-gate"><form class="gate-card" id="access-form"><img class="gate-logo" src="./ssml-logo.png" alt="Samnanger Skulemusikklag"><h2>SSML Arrangement</h2><p>Skriv inn tilgangskoden for å opne portalen.</p><input id="access-code" type="password" autocomplete="off" placeholder="Tilgangskode" required><p id="access-error" aria-live="polite"></p><button class="primary" type="submit">Opne portalen</button></form></div>
 <header class="hero"><div class="hero-inner"><div class="brand">♫ SSML · SAMNANGER SKULEMUSIKKLAG</div><h1>Arrangement</h1><p>God planlegging, tydelege oppgåver og godt samarbeid – for alle komiteane våre.</p></div></header>
 <div class="ssml-app-logo"><img src="./ssml-logo.png" alt="Samnanger Skulemusikklag"></div>
 <main class="shell">
@@ -515,6 +515,7 @@ function archiveCard(e){
  const msgList=messages.map(m=>'<div class="archive-record"><strong>'+esc(m.sender||'Ukjend')+'</strong> <small class="muted">'+esc(m.role==='committee'?'Komité':'Styret')+' · '+esc(m.recipient==='committee'?'Til komiteen':'Til styret')+' · '+esc(m.date||'')+'</small>'+archiveText(m.text)+'</div>').join('');
  const evaluation=e.evaluation?['good','improve','tips'].map((k,i)=>'<strong>'+['Kva fungerte bra','Kva kan forbetrast','Tips til neste komité'][i]+'</strong>'+archiveText(e.evaluation[k])).join(''):'<p class="muted">Ingen evaluering lagra.</p>';
  return '<details class="archive-event"><summary><span class="archive-event-name">'+esc(e.name||'Arrangement')+'</span><span class="archive-event-date">'+esc(e.date||'Dato ikkje oppgitt')+'</span></summary><div class="archive-event-body">'+
+ '<button type="button" class="secondary archive-copy-button" data-archive-copy="'+esc(e.id)+'">⧉ Kopier til nytt arrangement</button>'+
  archiveSection('Om arrangementet',about?.text?(about.title?'<strong>'+esc(about.title)+'</strong>':'')+archiveText(about.text):'<p class="muted">Ingen informasjon lagra.</p>')+
  archiveSection('Komité ('+people.length+')',contacts||'<p class="muted">Ingen registrerte.</p>')+
  archiveSection('Oppgåver ('+tasks.length+')',taskList||'<p class="muted">Ingen oppgåver.</p>')+
@@ -523,6 +524,55 @@ function archiveCard(e){
  archiveSection('Evaluering',evaluation)+
  archiveSection('Filer','<div class="ssml-history-files" data-archive-files="'+esc(e.id)+'">Opne for å sjå filer.</div>')+'</div></details>';
 }
+// Copy only selected planning content; give every imported item a fresh ID.
+function buildArchiveCopy(source,values,options,makeId=uid){
+ const name=String(values.name||'').trim(),year=String(values.year||'').trim(),date=String(values.date||'').trim();
+ if(!name||name.length>150||!/^\d{4}$/.test(year)||Number(year)<1900||Number(year)>2199)throw Error('Skriv eit gyldig namn og år.');
+ if(date&&(!eventDay({date})||date.slice(0,4)!==year))throw Error('Datoen må vere gyldig og høyre til valt år.');
+ const next={id:makeId(),name,year,date,open:false,tasks:[],people:[],messages:[],notes:[]};
+ if(options.tasks){
+  next.tasks=(Array.isArray(source.tasks)?source.tasks:[]).map(t=>({id:makeId(),text:String(t.text||t.title||t.name||'').trim(),description:typeof t.description==='string'?t.description:'',done:false})).filter(t=>t.text);
+ }
+ if(options.about&&typeof source.arrangementAbout?.text==='string'&&source.arrangementAbout.text.trim())next.arrangementAbout={title:String(source.arrangementAbout.title||''),text:source.arrangementAbout.text};
+ if(options.notes)next.notes=(Array.isArray(source.notes)?source.notes:[]).map(n=>{const note={id:makeId(),title:String(n.title||'Notat'),text:String(n.text||''),author:String(n.author||''),date:String(n.date||'')};if(n.updatedAt)note.updatedAt=String(n.updatedAt);return note;});
+ if(options.people){
+  const fields=['registryChildId','registryParent','childName','name','phone','email','parent2Name','parent2Phone','parent2Email'];
+  for(const p of Array.isArray(source.people)?source.people:[]){
+   const person={id:makeId()};for(const key of fields)if(p[key]!=null)person[key]=p[key];
+   next.people.push(person);
+   if(source.committeeLeadId!=null&&String(p.id)===String(source.committeeLeadId)&&person.name)next.committeeLeadId=person.id;
+  }
+ }
+ return next;
+}
+function openArchiveCopy(source){
+ if(!source||!window.ssmlFirebaseReady||!window.ssmlSaveEvents){alert('Firebase er ikkje klar. Last inn sida på nytt.');return;}
+ if(document.querySelector('.archive-copy-dialog[open]'))return;
+ const d=document.createElement('dialog');d.className='cleanup-dialog archive-copy-dialog';
+ const tasks=Array.isArray(source.tasks)?source.tasks.length:0,notes=Array.isArray(source.notes)?source.notes.length:0,people=Array.isArray(source.people)?source.people.length:0,hasAbout=typeof source.arrangementAbout?.text==='string'&&!!source.arrangementAbout.text.trim();
+ const year=new Intl.DateTimeFormat('nn-NO',{timeZone:'Europe/Oslo',year:'numeric'}).format(new Date());
+ d.innerHTML='<form class="archive-copy-form"><h2>Kopier til nytt arrangement</h2><p class="archive-copy-source">Frå '+esc(source.name)+' · '+esc(archiveYear(source))+'</p><label>Namn<input name="name" maxlength="150" required value="'+esc(source.name||'')+'"></label><div class="archive-copy-dates"><label>År<input name="year" type="number" min="1900" max="2199" required value="'+esc(year)+'"></label><label>Dato (valfri)<input name="date" type="date"></label></div><fieldset><legend>Kva vil du kopiere?</legend><label class="archive-copy-choice"><input type="checkbox" name="tasks" '+(tasks?'checked':'disabled')+'><span>Oppgåver og beskrivingar ('+tasks+')</span></label><label class="archive-copy-choice"><input type="checkbox" name="about" '+(hasAbout?'checked':'disabled')+'><span>Om arrangementet</span></label><label class="archive-copy-choice"><input type="checkbox" name="notes" '+(notes?'':'disabled')+'><span>Notatbok ('+notes+')</span></label><label class="archive-copy-choice"><input type="checkbox" name="people" '+(people?'':'disabled')+'><span>Komité og hovudansvarleg ('+people+')</span></label></fieldset><p class="archive-copy-hint">Alle oppgåver startar som ikkje fullførte. Meldingar, evaluering, filer og passord blir verande i det gamle arrangementet. Det nye arrangementet er stengt for komité til styret opnar det.</p><p id="archive-copy-status" role="status" aria-live="polite"></p><div class="cleanup-actions"><button type="button" class="secondary" id="archive-copy-cancel">Avbryt</button><button type="submit" class="primary" id="archive-copy-submit">Opprett arrangement</button></div></form>';
+ document.body.appendChild(d);
+ const form=d.querySelector('form'),button=d.querySelector('#archive-copy-submit'),cancel=d.querySelector('#archive-copy-cancel'),status=d.querySelector('#archive-copy-status');
+ let busy=false;
+ form.elements.date.addEventListener('change',()=>{if(form.elements.date.value)form.elements.year.value=form.elements.date.value.slice(0,4);});
+ cancel.onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.addEventListener('cancel',ev=>{if(busy)ev.preventDefault();});
+ form.onsubmit=async ev=>{
+  ev.preventDefault();if(busy)return;status.textContent='';
+  let next;try{next=buildArchiveCopy(source,Object.fromEntries(new FormData(form)),{tasks:form.elements.tasks.checked,about:form.elements.about.checked,notes:form.elements.notes.checked,people:form.elements.people.checked});}catch(err){status.textContent=err.message;return;}
+  if(!window.ssmlFirebaseReady){status.textContent='Firebase er ikkje klar. Last inn sida på nytt.';return;}
+  busy=true;for(const field of form.elements)field.disabled=true;status.textContent='Opprettar arrangement …';
+  const snapshot=[...events,next];
+  try{await window.ssmlSaveEvents(snapshot);}
+  catch(err){status.textContent='Kunne ikkje opprette arrangementet: '+(err.message||err);busy=false;for(const field of form.elements)field.disabled=false;form.elements.tasks.disabled=!tasks;form.elements.about.disabled=!hasAbout;form.elements.notes.disabled=!notes;form.elements.people.disabled=!people;return;}
+  events=snapshot;active=next.id;d.close();navigate('detail');document.querySelector('[data-detail-tab="tasks"]')?.click();
+ };
+ d.showModal();
+}
+$('#history-list').addEventListener('click',ev=>{
+ const button=ev.target.closest('[data-archive-copy]');if(!button)return;
+ const source=archiveEvents.find(e=>e.id===button.dataset.archiveCopy);if(source)openArchiveCopy(source);
+});
 function showArchive(){
  const root=$('#history-list'),q=($('#archive-search').value||'').trim().toLocaleLowerCase('nn-NO');
  const groups=new Map();
@@ -892,7 +942,7 @@ $('#import-history-tasks').onclick=async()=>{
  historyTaskStatus.textContent='Hentar arkiv …';historyTaskConfirm.disabled=true;
  historyTaskSelect.replaceChildren();historyTaskDialog.showModal();
  try{
-  if(!window.ssmlLoadHistory)throw Error('Historikken er ikkje klar. Prøv igjen.');
+  if(!window.ssmlLoadHistory)throw Error('Arkivet er ikkje klar. Prøv igjen.');
   const archive=await window.ssmlLoadHistory();
   const sources=new Map(archive.filter(e=>e.id!==current()?.id).map(e=>[e.id,e]));
   // Use the latest task lists for completed arrangements, including tasks registered after archiving.

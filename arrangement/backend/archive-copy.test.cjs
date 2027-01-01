@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+const begin=html.indexOf('function buildArchiveCopy('),end=html.indexOf('function openArchiveCopy(',begin);
+assert(begin>=0&&end>begin);
+let i=0;const c={uid:()=>('new-'+(++i)),eventDay:e=>/^\d{4}-\d{2}-\d{2}$/.test(e.date)&&new Date(e.date+'T12:00:00Z').toISOString().slice(0,10)===e.date};
+vm.createContext(c);vm.runInContext(html.slice(begin,end),c);
+const original={id:'old',name:'Basar',year:'2026',date:'2026-02-20',open:true,accessUntil:'2026-03-10',accessRequest:{},password:'old',tasks:[{id:'t1',text:'Lodd',description:'Kjøp lodd',done:true,createdByUid:'old-user'},{id:'t2',text:'Kiosk',done:false}],people:[{id:'p1',name:'Føresett',registryChildId:'child',phone:'123'}],committeeLeadId:'p1',messages:[{text:'old'}],notes:[{id:'n1',title:'Tips',text:'Plan',author:'Styret'}],arrangementAbout:{title:'Info',text:'Om basaren'},evaluation:{good:'Bra'},files:['file.pdf']};
+const snapshot=JSON.stringify(original),values={name:'Basar',year:'2027',date:'2027-02-20'};
+const copy=c.buildArchiveCopy(original,values,{tasks:true,about:true,notes:false,people:false});
+assert.equal(copy.open,false);assert.equal(copy.id,'new-1');assert.equal(copy.tasks.length,2);assert(copy.tasks.every(t=>!t.done&&!t.createdByUid));assert.equal(copy.tasks[0].description,'Kjøp lodd');assert.equal(copy.notes.length,0);assert.equal(copy.people.length,0);assert.equal(copy.messages.length,0);assert.equal(copy.arrangementAbout.text,'Om basaren');
+for(const key of ['password','accessUntil','accessRequest','committeeLeadId','evaluation','files'])assert(!(key in copy));
+const full=c.buildArchiveCopy(original,values,{tasks:false,about:false,notes:true,people:true});
+assert.equal(full.tasks.length,0);assert.equal(full.people[0].registryChildId,'child');assert.notEqual(full.people[0].id,'p1');assert.equal(full.committeeLeadId,full.people[0].id);assert.notEqual(full.notes[0].id,'n1');assert.equal(full.notes[0].text,'Plan');assert(!('arrangementAbout' in full));assert.equal(JSON.stringify(original),snapshot);
+assert.throws(()=>c.buildArchiveCopy(original,{...values,date:'2026-02-20'},{tasks:true}),/Datoen/);
+assert.throws(()=>c.buildArchiveCopy(original,{...values,name:''},{tasks:true}),/namn/);
+console.log('PASS: fresh IDs, unchecked tasks, selectable content, original untouched and no old permissions, credentials, messages, evaluation or files carried over.');

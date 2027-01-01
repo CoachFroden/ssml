@@ -26,3 +26,20 @@
 .archive-task .archive-text,.archive-task p{padding:0 12px}
 .archive-confirm p{overflow-wrap:anywhere}
 @media(max-width:430px){.archive-year-content,.archive-event-body{padding-right:6px;padding-left:6px}.archive-year>summary,.archive-event>summary,.archive-section>summary{padding:9px}.archive-event-name{font-size:14px}.archive-event-date{font-size:11px}}
+
+.archive-copy-button{display:block;width:min(100%,290px);min-height:44px;margin:2px auto 6px!important;font-weight:750!important;border-color:#9bbdc4!important}
+.archive-copy-dialog .archive-copy-form{display:grid;gap:12px;min-width:0}
+.archive-copy-dialog h2,.archive-copy-source{text-align:center;margin:0}
+.archive-copy-dialog .archive-copy-source{font-size:13px;overflow-wrap:anywhere}
+.archive-copy-form>label,.archive-copy-dates>label{display:grid;gap:5px;text-align:left;min-width:0}
+.archive-copy-form input:not([type=checkbox]){width:100%;min-width:0;min-height:44px;padding:10px;box-sizing:border-box;font:inherit;border-radius:9px}
+.archive-copy-dates{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:9px}
+.archive-copy-form fieldset{min-width:0;border:1px solid #b7ced3;border-radius:10px;margin:0;padding:8px 10px}
+.archive-copy-form legend{font-weight:750;padding:0 5px}
+.archive-copy-form .archive-copy-choice{display:flex!important;align-items:center;gap:9px;min-height:42px;margin:0;padding:5px 0;text-align:left}
+.archive-copy-choice input[type=checkbox]{width:21px;height:21px;flex:none;margin:0}
+.archive-copy-choice:has(input:disabled){opacity:.5}
+.archive-copy-hint{font-size:13px;line-height:1.4;margin:0}
+#archive-copy-status:empty{display:none}
+#archive-copy-status{margin:0;overflow-wrap:anywhere}
+@media(max-width:340px){.archive-copy-dates{grid-template-columns:1fr}}
